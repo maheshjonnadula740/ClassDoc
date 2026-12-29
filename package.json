@@ -1,0 +1,16 @@
+{
+  "name": "classhub",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "dev:web": "pnpm --filter @classhub/web dev",
+    "dev:mobile": "pnpm --filter @classhub/mobile start",
+    "build": "pnpm --filter @classhub/web build",
+    "lint": "pnpm -r --if-present lint",
+    "typecheck": "pnpm -r --if-present typecheck"
+  },
+  "devDependencies": {
+    "supabase": "3.8.0"
+  }
+}
