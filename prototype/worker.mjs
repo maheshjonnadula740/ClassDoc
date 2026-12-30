@@ -141,15 +141,32 @@ function parseIsoMysql(raw) {
   return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 19).replace('T', ' ');
 }
 
+function isSafeGoogleFormUrl(raw) {
+  try {
+    const u = new URL(String(raw || ''));
+    if (u.protocol !== 'https:') return false;
+    return (
+      u.hostname === 'forms.gle' ||
+      (u.hostname === 'docs.google.com' && u.pathname.startsWith('/forms/'))
+    );
+  } catch {
+    return false;
+  }
+}
+
 function can(user, action, resource = {}) {
   if (!user) return false;
+  // Strictly faculty-only assignment creation (even main_admin cannot create assignments)
+  if (action === 'assignment.create') {
+    return user.role === 'faculty' && resource.subjectFacultyId === user.id;
+  }
   if (user.role === 'main_admin') return true;
   if (action === 'announcement.create') {
     const ids = resource.sectionIds || [];
     return ids.length > 0 && (hasMinRank(user, 'faculty') || (user.role === 'cr_admin' && ids.every((id) => id === user.section_id)));
   }
   if (action === 'announcement.delete') return resource.authorId === user.id;
-  if (action === 'material.manage' || action === 'assignment.create' || action === 'assignment.grade') {
+  if (action === 'material.manage' || action === 'assignment.grade') {
     return hasMinRank(user, 'faculty') && resource.subjectFacultyId === user.id;
   }
   if (action === 'assignment.submit') {
@@ -274,7 +291,7 @@ export default {
         const asgRows = await tidbQuery(
           env,
           `SELECT a.id, a.subject_id, s.code AS subject_code, s.name AS subject_name, s.faculty_id AS subject_faculty_id,
-                  a.title, a.instructions, a.max_marks, a.due_at, a.created_by, a.created_at
+                  a.title, a.instructions, a.form_url, a.max_marks, a.due_at, a.created_by, a.created_at
            FROM assignments a
            JOIN subjects s ON s.id = a.subject_id
            ORDER BY a.due_at ASC`
@@ -327,6 +344,9 @@ export default {
         const timetable = timetableSectionId
           ? await tidbQuery(env, `SELECT t.id, t.section_id, t.day, t.start_time, t.end_time, t.room, s.code AS subject_code, s.name AS subject_name, u.name AS faculty_name FROM timetable_entries t JOIN subjects s ON s.id = t.subject_id JOIN users u ON u.id = s.faculty_id WHERE t.section_id = ? ORDER BY t.start_time`, [timetableSectionId])
           : [];
+        const ttPdfRows = timetableSectionId
+          ? await tidbQuery(env, 'SELECT section_id, title, pdf_url, updated_at FROM timetable_pdfs WHERE section_id = ? LIMIT 1', [timetableSectionId])
+          : [];
 
         return json({
           user,
@@ -334,7 +354,7 @@ export default {
             rank: user.rank,
             can_post_announcement: hasMinRank(user, 'cr_admin'),
             can_publish_material: hasMinRank(user, 'faculty'),
-            can_create_assignment: hasMinRank(user, 'faculty'),
+            can_create_assignment: user.role === 'faculty',
             can_edit_cms: can(user, 'cms.edit'),
             is_global_scope: hasMinRank(user, 'faculty'),
           },
@@ -347,6 +367,7 @@ export default {
           materials,
           assignments,
           timetable,
+          timetable_pdf: ttPdfRows[0] || null,
           timetable_section_id: timetableSectionId,
           cms_pages: cmsPages.map((p) => ({ ...p, can_edit: hasMinRank(user, 'faculty') || p.author_id === user.id })),
           stack: { auth: 'supabase', allowed_email_domain: domain, demo_mode: false, db: 'tidb', storage: 'supabase-storage', cdn: 'supabase-cdn', cms: 'tidb-pages' },
@@ -474,24 +495,28 @@ export default {
         const subjectId = String(body.subject_id || '').trim();
         const title = String(body.title || '').trim();
         const instructions = String(body.instructions || '').trim();
+        const formUrl = String(body.form_url || '').trim() || null;
         const maxMarks = Number(body.max_marks);
         const dueMysql = parseIsoMysql(body.due_at);
         const sectionIds = Array.isArray(body.section_ids) ? [...new Set(body.section_ids.filter(Boolean))] : [];
         if (!subjectId || !title || !instructions || !dueMysql || sectionIds.length === 0) {
           return json({ error: 'All assignment fields, a valid due date, and at least one section are required.' }, 400);
         }
+        if (formUrl && !isSafeGoogleFormUrl(formUrl)) {
+          return json({ error: 'Google Form link must be a valid https://docs.google.com/forms/... or https://forms.gle/... URL.' }, 400);
+        }
         if (!Number.isInteger(maxMarks) || maxMarks < 1 || maxMarks > 1000) {
           return json({ error: 'Max marks must be a whole number between 1 and 1000.' }, 400);
         }
         const subRows = await tidbQuery(env, 'SELECT faculty_id FROM subjects WHERE id = ? LIMIT 1', [subjectId]);
         if (!can(user, 'assignment.create', { subjectFacultyId: subRows[0]?.faculty_id })) {
-          return json({ error: 'Only assigned faculty or Main Admin can create assignments for this subject.' }, 403);
+          return json({ error: 'Only assigned faculty (not Main Admin) can create assignments for this subject.' }, 403);
         }
         const id = `asg-${crypto.randomUUID().slice(0, 8)}`;
         await tidbQuery(
           env,
-          'INSERT INTO assignments (id, subject_id, title, instructions, max_marks, due_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          [id, subjectId, title, instructions, maxMarks, dueMysql, user.id]
+          'INSERT INTO assignments (id, subject_id, title, instructions, form_url, max_marks, due_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          [id, subjectId, title, instructions, formUrl, maxMarks, dueMysql, user.id]
         );
         for (const sid of sectionIds) {
           await tidbQuery(env, 'INSERT IGNORE INTO assignment_targets (assignment_id, section_id) VALUES (?, ?)', [id, sid]);
@@ -567,6 +592,32 @@ export default {
       if (req.method === 'DELETE' && ttDel) {
         if (!hasMinRank(user, 'faculty')) return json({ error: 'Forbidden' }, 403);
         await tidbQuery(env, 'DELETE FROM timetable_entries WHERE id = ?', [ttDel[1]]);
+        return json({ ok: true });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/timetable/pdf') {
+        if (!hasMinRank(user, 'faculty')) return json({ error: 'Only faculty or Main Admin can update timetable PDFs.' }, 403);
+        const body = await req.json().catch(() => ({}));
+        const sectionId = String(body.section_id || '').trim();
+        const title = String(body.title || 'Official Timetable (PDF)').trim();
+        const pdfUrl = String(body.pdf_url || '').trim();
+        if (!sectionId || !pdfUrl || !isSafeHttpUrl(pdfUrl)) {
+          return json({ error: 'A valid section and http:// or https:// PDF URL are required.' }, 400);
+        }
+        await tidbQuery(
+          env,
+          `INSERT INTO timetable_pdfs (section_id, title, pdf_url, uploaded_by)
+           VALUES (?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE title = VALUES(title), pdf_url = VALUES(pdf_url), uploaded_by = VALUES(uploaded_by), updated_at = CURRENT_TIMESTAMP`,
+          [sectionId, title, pdfUrl, user.id]
+        );
+        return json({ ok: true, section_id: sectionId, pdf_url: pdfUrl }, 201);
+      }
+
+      const ttPdfDel = pathname.match(/^\/api\/timetable\/pdf\/([^/]+)$/);
+      if (req.method === 'DELETE' && ttPdfDel) {
+        if (!hasMinRank(user, 'faculty')) return json({ error: 'Forbidden' }, 403);
+        await tidbQuery(env, 'DELETE FROM timetable_pdfs WHERE section_id = ?', [ttPdfDel[1]]);
         return json({ ok: true });
       }
 

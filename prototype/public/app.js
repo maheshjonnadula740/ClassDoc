@@ -647,7 +647,8 @@ function renderAnnouncements() {
 }
 
 function renderAssignments() {
-  const manageable = mySubjects();
+  // Strictly faculty-only assignment creation (Main Admin cannot create assignments)
+  const manageable = state.user.role === 'faculty' ? mySubjects() : [];
   const isStudentLike = state.user.role === 'student' || state.user.role === 'cr_admin';
   const defaultDue = new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10);
 
@@ -691,6 +692,10 @@ function renderAssignments() {
                 <textarea id="asg-instructions" class="textarea" name="instructions" placeholder="Describe what students should submit..." required></textarea>
               </div>
               <div class="field">
+                <label for="asg-form-url">Google Form link (optional)</label>
+                <input id="asg-form-url" class="input" name="form_url" type="url" placeholder="https://docs.google.com/forms/... or https://forms.gle/..." />
+              </div>
+              <div class="field">
                 <label>Target sections</label>
                 <div class="checks">${sectionCheckboxes()}</div>
               </div>
@@ -716,6 +721,11 @@ function renderAssignments() {
               </div>
               <div class="item-meta">${fmtRelative(a.due_at)} · ${a.section_ids.map(sectionShort).join(', ')}</div>
               <p class="item-body">${esc(a.instructions)}</p>
+              ${
+                a.form_url
+                  ? `<div style="margin-top:10px"><a class="btn" href="${esc(safeUrl(a.form_url))}" target="_blank" rel="noreferrer">Open Google Form ↗</a></div>`
+                  : ''
+              }
 
               ${
                 isStudentLike
@@ -807,6 +817,7 @@ function renderAssignments() {
             subject_id: fd.get('subject_id'),
             title: fd.get('title'),
             instructions: fd.get('instructions'),
+            form_url: fd.get('form_url') || '',
             max_marks: Number(fd.get('max_marks')),
             due_at: fd.get('due_at'),
             section_ids: fd.getAll('section_ids'),
@@ -880,6 +891,45 @@ function renderTimetable() {
           : ''
       }
     </div>
+
+    ${
+      state.timetable_pdf
+        ? `<div class="panel" style="padding:14px 18px;margin-bottom:18px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <div>
+              <div style="font-weight:500;font-size:14px">${esc(state.timetable_pdf.title || 'Official Timetable (PDF)')}</div>
+              <div class="item-meta">Updated ${fmtDate(state.timetable_pdf.updated_at)}</div>
+            </div>
+            <div class="tags">
+              <a class="btn btn-primary" href="${esc(safeUrl(state.timetable_pdf.pdf_url))}" target="_blank" rel="noreferrer">Open PDF ↗</a>
+              ${canSwitchSection ? `<button class="btn-ghost-danger" id="del-tt-pdf">Remove</button>` : ''}
+            </div>
+          </div>`
+        : ''
+    }
+
+    ${
+      canSwitchSection
+        ? `<details class="composer">
+            <summary>Attach timetable PDF (upload or paste link)</summary>
+            <form class="form" id="tt-pdf-form">
+              <div class="field">
+                <label for="tt-pdf-title">Title</label>
+                <input id="tt-pdf-title" class="input" name="title" value="${esc(state.timetable_pdf?.title || 'Official Timetable (PDF)')}" required />
+              </div>
+              <div class="field">
+                <label for="tt-pdf-file">Upload PDF (optional, max 25 MB)</label>
+                <input id="tt-pdf-file" class="input" type="file" accept=".pdf,application/pdf" />
+                <span id="tt-pdf-status" class="item-meta" style="margin-top:2px"></span>
+              </div>
+              <div class="field">
+                <label for="tt-pdf-url">PDF URL (auto-filled on upload, or paste link)</label>
+                <input id="tt-pdf-url" class="input" name="pdf_url" type="url" value="${esc(state.timetable_pdf?.pdf_url || '')}" placeholder="https://.../timetable.pdf" required />
+              </div>
+              <div><button class="btn btn-primary" type="submit">Save timetable PDF</button></div>
+            </form>
+          </details>`
+        : ''
+    }
 
     ${
       canSwitchSection && state.subjects.length
@@ -961,6 +1011,66 @@ function renderTimetable() {
       await refresh();
     })
   );
+
+  const delPdfBtn = document.getElementById('del-tt-pdf');
+  if (delPdfBtn) {
+    delPdfBtn.addEventListener('click', async () => {
+      try {
+        await api(`/api/timetable/pdf/${encodeURIComponent(state.timetable_section_id)}`, { method: 'DELETE' });
+        showToast('Timetable PDF removed');
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
+
+  const ttPdfForm = document.getElementById('tt-pdf-form');
+  if (ttPdfForm) {
+    const fileInput = document.getElementById('tt-pdf-file');
+    const urlInput = document.getElementById('tt-pdf-url');
+    const statusEl = document.getElementById('tt-pdf-status');
+    if (fileInput) {
+      fileInput.addEventListener('change', async () => {
+        const file = fileInput.files?.[0];
+        if (!file) return;
+        statusEl.textContent = `Uploading ${file.name}...`;
+        statusEl.style.color = 'var(--muted)';
+        const fd = new FormData();
+        fd.append('bucket', 'materials');
+        fd.append('file', file);
+        try {
+          const res = await fetch('/api/storage/upload', { method: 'POST', body: fd });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `Upload failed (${res.status})`);
+          urlInput.value = data.url;
+          statusEl.textContent = `Uploaded: ${file.name}`;
+          statusEl.style.color = 'var(--ok)';
+        } catch (err) {
+          statusEl.textContent = err.message;
+          statusEl.style.color = 'var(--danger)';
+        }
+      });
+    }
+    ttPdfForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(ttPdfForm);
+      try {
+        await api('/api/timetable/pdf', {
+          method: 'POST',
+          body: JSON.stringify({
+            section_id: state.timetable_section_id,
+            title: fd.get('title'),
+            pdf_url: fd.get('pdf_url'),
+          }),
+        });
+        showToast('Timetable PDF saved');
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
 
   const ttForm = document.getElementById('tt-form');
   if (ttForm) {
