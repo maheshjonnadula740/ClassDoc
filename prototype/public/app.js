@@ -611,7 +611,7 @@ function renderMaterials() {
       ${state.subjects
         .map(
           (s) =>
-            `<button class="pill ${materialSubjectFilter === s.id ? 'active' : ''}" data-sub="${esc(s.id)}">${esc(s.code)}</button>`
+            `<button class="pill ${materialSubjectFilter === s.id ? 'active' : ''}" data-sub="${esc(s.id)}">${esc(s.name)}</button>`
         )
         .join('')}
     </div>
@@ -627,10 +627,10 @@ function renderMaterials() {
                 <h3 class="item-title"><a href="${esc(safeUrl(m.url))}" target="_blank" rel="noreferrer">${esc(m.title)}</a></h3>
                 <div class="tags">
                   <span class="tag">${esc(m.kind)}</span>
-                  ${m.can_delete ? `<button class="btn-ghost-danger" data-del-material="${esc(m.id)}">Remove</button>` : ''}
+                  ${m.can_delete ? `<button class="btn-ghost-danger" data-del-material="${esc(m.id)}">Hold to remove</button>` : ''}
                 </div>
               </div>
-              <div class="item-meta">${esc(m.subject_code)} · ${esc(m.subject_name)} · ${m.section_ids.map(sectionShort).join(', ')} · ${esc(m.uploaded_by_name)}</div>
+              <div class="item-meta">${esc(m.subject_name)} · ${m.section_ids.map(sectionShort).join(', ')} · ${esc(m.uploaded_by_name)}</div>
             </li>`
               )
               .join('')}</ul>`
@@ -763,7 +763,7 @@ function renderAnnouncements() {
                 <h3 class="item-title">${esc(a.title)}</h3>
                 <div class="tags">
                   ${a.section_ids.map((s) => `<span class="tag">${sectionShort(s)}</span>`).join('')}
-                  ${a.can_delete ? `<button class="btn-ghost-danger" data-del-ann="${esc(a.id)}">Remove</button>` : ''}
+                  ${a.can_delete ? `<button class="btn-ghost-danger" data-del-ann="${esc(a.id)}">Hold to remove</button>` : ''}
                 </div>
               </div>
               <p class="item-body">${esc(a.body)}</p>
@@ -917,7 +917,7 @@ function renderAssignments() {
                   }
                   <span class="tag">${a.max_marks} pts</span>
                   <span class="tag">${esc(a.subject_code)}</span>
-                  ${a.can_delete ? `<button class="btn-ghost-danger" data-del-asg="${esc(a.id)}">Remove</button>` : ''}
+                  ${a.can_delete ? `<button class="btn-ghost-danger" data-del-asg="${esc(a.id)}">Hold to remove</button>` : ''}
                 </div>
               </div>
               <div class="item-meta">${fmtRelative(a.due_at)} · ${a.section_ids.map(sectionShort).join(', ')}</div>
@@ -1128,7 +1128,7 @@ function renderTimetable() {
             </div>
             <div class="tags">
               <a class="btn btn-primary" href="${esc(safeUrl(state.timetable_pdf.pdf_url))}" target="_blank" rel="noreferrer">Open PDF ↗</a>
-              ${canSwitchSection ? `<button class="btn-ghost-danger" id="del-tt-pdf">Remove</button>` : ''}
+              ${canSwitchSection ? `<button class="btn-ghost-danger" id="del-tt-pdf">Hold to remove</button>` : ''}
             </div>
           </div>`
         : ''
@@ -1547,7 +1547,7 @@ function renderPages() {
                 <h3 class="item-title">${esc(p.title)}</h3>
                 <div class="tags">
                   <span class="tag ${p.status === 'published' ? 'tag-ok' : 'tag-warn'}">${esc(p.status)}</span>
-                  ${p.can_edit ? `<button class="btn-ghost-danger" data-del-page="${esc(p.id)}">Remove</button>` : ''}
+                  ${p.can_edit ? `<button class="btn-ghost-danger" data-del-page="${esc(p.id)}">Hold to remove</button>` : ''}
                 </div>
               </div>
               ${p.summary ? `<div class="item-meta">${esc(p.summary)}</div>` : ''}
