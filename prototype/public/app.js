@@ -2,6 +2,8 @@ let state = null;
 let currentTab = (location.hash || '#overview').slice(1);
 let materialSubjectFilter = 'all';
 let timetableSectionFilter = null;
+let searchQuery = '';
+let assignmentStatusFilter = 'all';
 
 const ROLE_LABELS = {
   student: 'Student',
@@ -392,10 +394,12 @@ function renderOverview() {
 
 function renderMaterials() {
   const manageable = mySubjects();
-  const visible =
-    materialSubjectFilter === 'all'
-      ? state.materials
-      : state.materials.filter((m) => m.subject_id === materialSubjectFilter);
+  const q = searchQuery.trim().toLowerCase();
+  const visible = state.materials.filter((m) => {
+    if (materialSubjectFilter !== 'all' && m.subject_id !== materialSubjectFilter) return false;
+    if (q && !`${m.title} ${m.subject_code} ${m.subject_name} ${m.kind}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
 
   appEl.innerHTML = `
     <div class="page-header">
@@ -451,6 +455,7 @@ function renderMaterials() {
     }
 
     <div class="filter-bar">
+      <input id="page-search" class="input" type="search" placeholder="Search materials (⌘K)" value="${esc(searchQuery)}" style="max-width:240px" />
       <button class="pill ${materialSubjectFilter === 'all' ? 'active' : ''}" data-sub="all">All subjects</button>
       ${state.subjects
         .map(
@@ -482,6 +487,17 @@ function renderMaterials() {
       }
     </div>
   `;
+
+  const searchEl = document.getElementById('page-search');
+  if (searchEl) {
+    searchEl.addEventListener('input', () => {
+      searchQuery = searchEl.value;
+      const pos = searchEl.selectionStart;
+      renderMaterials();
+      const next = document.getElementById('page-search');
+      if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+    });
+  }
 
   appEl.querySelectorAll('[data-sub]').forEach((btn) =>
     btn.addEventListener('click', () => {
@@ -705,10 +721,33 @@ function renderAssignments() {
         : ''
     }
 
+    <div class="filter-bar">
+      <button class="pill ${assignmentStatusFilter === 'all' ? 'active' : ''}" data-asg-filter="all">All</button>
+      <button class="pill ${assignmentStatusFilter === 'pending' ? 'active' : ''}" data-asg-filter="pending">${isStudentLike ? 'Pending' : 'Has ungraded'}</button>
+      <button class="pill ${assignmentStatusFilter === 'graded' ? 'active' : ''}" data-asg-filter="graded">Graded</button>
+    </div>
+
     <div class="panel">
       ${
-        state.assignments.length
+        state.assignments.filter((a) => {
+          if (assignmentStatusFilter === 'pending') {
+            return isStudentLike ? !a.my_submission : a.submissions.some((s) => s.marks === null);
+          }
+          if (assignmentStatusFilter === 'graded') {
+            return isStudentLike ? a.my_submission?.marks !== null && a.my_submission?.marks !== undefined : a.submissions.some((s) => s.marks !== null);
+          }
+          return true;
+        }).length
           ? `<ul class="list">${state.assignments
+              .filter((a) => {
+                if (assignmentStatusFilter === 'pending') {
+                  return isStudentLike ? !a.my_submission : a.submissions.some((s) => s.marks === null);
+                }
+                if (assignmentStatusFilter === 'graded') {
+                  return isStudentLike ? a.my_submission?.marks !== null && a.my_submission?.marks !== undefined : a.submissions.some((s) => s.marks !== null);
+                }
+                return true;
+              })
               .map(
                 (a) => `
             <li class="list-item">
@@ -804,6 +843,13 @@ function renderAssignments() {
       }
     </div>
   `;
+
+  appEl.querySelectorAll('[data-asg-filter]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      assignmentStatusFilter = btn.dataset.asgFilter;
+      renderAssignments();
+    })
+  );
 
   const asgForm = document.getElementById('asg-form');
   if (asgForm) {
@@ -1238,6 +1284,43 @@ function renderPages() {
                     : `<div class="empty" style="padding:18px">No pre-approved positions yet.</div>`
                 }
               </div>
+
+              ${
+                (state.user.rank || 0) >= 35
+                  ? `<h2 class="section-heading" style="margin-top:24px">Recent Audit Log (${(state.audit_logs || []).length})</h2>
+                    <div class="table-wrap">
+                      ${
+                        state.audit_logs?.length
+                          ? `<table class="tt">
+                              <thead>
+                                <tr>
+                                  <th>When</th>
+                                  <th>Actor</th>
+                                  <th>Action</th>
+                                  <th>Target</th>
+                                  <th>Detail</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                ${state.audit_logs
+                                  .map(
+                                    (log) => `
+                                  <tr>
+                                    <td class="mono">${fmtDate(log.created_at)}</td>
+                                    <td>${esc(log.actor_email)}</td>
+                                    <td><span class="tag">${esc(log.action)}</span></td>
+                                    <td class="mono">${esc(log.target)}</td>
+                                    <td>${esc(log.detail || '—')}</td>
+                                  </tr>`
+                                  )
+                                  .join('')}
+                              </tbody>
+                            </table>`
+                          : `<div class="empty" style="padding:18px">No administrative events recorded yet.</div>`
+                      }
+                    </div>`
+                  : ''
+              }
             </div>
           </details>`
         : ''
@@ -1421,6 +1504,16 @@ signoutBtn.addEventListener('click', async () => {
     renderAuthGate();
   } catch (err) {
     showToast(err.message, true);
+  }
+});
+
+window.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    const searchEl = document.getElementById('page-search');
+    if (searchEl) {
+      e.preventDefault();
+      searchEl.focus();
+    }
   }
 });
 

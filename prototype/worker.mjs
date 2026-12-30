@@ -154,6 +154,18 @@ function isSafeGoogleFormUrl(raw) {
   }
 }
 
+async function auditLog(env, actorEmail, action, target, detail = '') {
+  try {
+    await tidbQuery(
+      env,
+      'INSERT INTO audit_logs (id, actor_email, action, target, detail) VALUES (?, ?, ?, ?, ?)',
+      [`aud-${crypto.randomUUID().slice(0, 8)}`, actorEmail, action, target, String(detail).slice(0, 500)]
+    );
+  } catch {
+    // Non-blocking audit log write
+  }
+}
+
 function can(user, action, resource = {}) {
   if (!user) return false;
   // Strictly faculty-only assignment creation (even main_admin cannot create assignments)
@@ -351,6 +363,9 @@ export default {
         const allowlist = hasMinRank(user, 'faculty')
           ? await tidbQuery(env, 'SELECT email, role, section_id, approved_by, created_at, claimed_at FROM role_allowlist ORDER BY created_at DESC')
           : [];
+        const auditLogs = hasMinRank(user, 'hod')
+          ? await tidbQuery(env, 'SELECT id, actor_email, action, target, detail, created_at FROM audit_logs ORDER BY created_at DESC LIMIT 25').catch(() => [])
+          : [];
 
         return json({
           user,
@@ -366,6 +381,7 @@ export default {
           role_meta: ROLE_META,
           users: hasMinRank(user, 'faculty') ? await tidbQuery(env, 'SELECT id, name, email, role, section_id, roll_number FROM users ORDER BY role, name') : [user],
           allowlist,
+          audit_logs: auditLogs,
           sections,
           subjects,
           allowed_sections: allowed,
@@ -434,6 +450,7 @@ export default {
         if (!code || !name) return json({ error: 'Subject code and name are required.' }, 400);
         const id = `sub-${code.toLowerCase().replace(/[^a-z0-9]+/g, '')}-${crypto.randomUUID().slice(0, 4)}`;
         await tidbQuery(env, 'INSERT INTO subjects (id, code, name, faculty_id) VALUES (?, ?, ?, ?)', [id, code, name, facultyId]);
+        await auditLog(env, user.email, 'subject.create', code, name);
         return json({ id }, 201);
       }
 
@@ -584,6 +601,7 @@ export default {
         await tidbQuery(env, 'UPDATE submissions SET marks = ?, feedback = ?, graded_at = CURRENT_TIMESTAMP WHERE id = ?', [
           marks, String(body.feedback || '').trim(), gradeMatch[1],
         ]);
+        await auditLog(env, user.email, 'submission.grade', gradeMatch[1], `${marks}/${maxMarks}`);
         return json({ ok: true });
       }
 
@@ -591,6 +609,7 @@ export default {
       if (req.method === 'DELETE' && subDel) {
         if (!hasMinRank(user, 'main_admin')) return json({ error: 'Forbidden' }, 403);
         await tidbQuery(env, 'DELETE FROM subjects WHERE id = ?', [subDel[1]]);
+        await auditLog(env, user.email, 'subject.delete', subDel[1]);
         return json({ ok: true });
       }
 
@@ -762,6 +781,7 @@ export default {
           ]);
           await tidbQuery(env, 'UPDATE role_allowlist SET claimed_at = CURRENT_TIMESTAMP WHERE email = ?', [email]);
         }
+        await auditLog(env, user.email, 'allowlist.approve', email, `${targetRole}${sectionId ? ` (${sectionId})` : ''}`);
         return json({ ok: true, email, role: targetRole, immediate: existing.length > 0 }, 201);
       }
 
@@ -773,7 +793,14 @@ export default {
         if (rows.length === 0) return json({ error: 'Not found' }, 404);
         if (rankOf(user) <= rankOf(rows[0].role)) return json({ error: 'Forbidden' }, 403);
         await tidbQuery(env, 'DELETE FROM role_allowlist WHERE email = ?', [targetEmail]);
+        await auditLog(env, user.email, 'allowlist.revoke', targetEmail, rows[0].role);
         return json({ ok: true });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/admin/audit') {
+        if (!hasMinRank(user, 'hod')) return json({ error: 'Forbidden' }, 403);
+        const rows = await tidbQuery(env, 'SELECT id, actor_email, action, target, detail, created_at FROM audit_logs ORDER BY created_at DESC LIMIT 50');
+        return json({ audit_logs: rows });
       }
 
       return json({ error: 'Not found' }, 404);
