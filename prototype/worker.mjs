@@ -25,10 +25,24 @@ const ROLE_META = [
 const rankOf = (roleOrUser) => ROLE_RANKS[typeof roleOrUser === 'string' ? roleOrUser : roleOrUser?.role] ?? 0;
 const hasMinRank = (user, minRole) => rankOf(user) >= rankOf(minRole);
 
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+};
+
+function withSecurityHeaders(response) {
+  const res = new Response(response.body, response);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.headers.set(k, v);
+  return res;
+}
+
 function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers },
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS, ...headers },
   });
 }
 
@@ -194,7 +208,7 @@ export default {
     const { pathname } = url;
 
     if (!pathname.startsWith('/api/')) {
-      return env.ASSETS.fetch(req);
+      return withSecurityHeaders(await env.ASSETS.fetch(req));
     }
 
     try {
