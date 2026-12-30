@@ -846,6 +846,7 @@ function renderAssignments() {
                   }
                   <span class="tag">${a.max_marks} pts</span>
                   <span class="tag">${esc(a.subject_code)}</span>
+                  ${a.can_delete ? `<button class="btn-ghost-danger" data-del-asg="${esc(a.id)}">Remove</button>` : ''}
                 </div>
               </div>
               <div class="item-meta">${fmtRelative(a.due_at)} · ${a.section_ids.map(sectionShort).join(', ')}</div>
@@ -941,6 +942,18 @@ function renderAssignments() {
       }
     </div>
   `;
+
+  appEl.querySelectorAll('[data-del-asg]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      try {
+        await api(`/api/assignments/${btn.dataset.delAsg}`, { method: 'DELETE' });
+        showToast('Assignment removed');
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    })
+  );
 
   appEl.querySelectorAll('[data-asg-filter]').forEach((btn) =>
     btn.addEventListener('click', () => {

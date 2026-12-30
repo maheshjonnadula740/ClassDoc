@@ -359,6 +359,7 @@ export default {
             max_marks: Number(a.max_marks),
             section_ids: sectionIds,
             can_grade: canGrade,
+            can_delete: canGrade,
             my_submission: mySubmission ? { ...mySubmission, marks: mySubmission.marks === null ? null : Number(mySubmission.marks) } : null,
             submissions: submissions.map((s) => ({ ...s, marks: s.marks === null ? null : Number(s.marks) })),
           });
@@ -579,6 +580,26 @@ export default {
           await auditLog(env, user.email, 'assignment.offline_notify', id, noticeTitle);
         }
         return json({ id, mode, notified: mode === 'offline' }, 201);
+      }
+
+      const asgDel = pathname.match(/^\/api\/assignments\/([^/]+)$/);
+      if (req.method === 'DELETE' && asgDel) {
+        const rows = await tidbQuery(
+          env,
+          'SELECT a.id, a.title, a.mode, s.faculty_id FROM assignments a JOIN subjects s ON s.id = a.subject_id WHERE a.id = ? LIMIT 1',
+          [asgDel[1]]
+        );
+        if (rows.length === 0) return json({ error: 'Assignment not found' }, 404);
+        if (!can(user, 'assignment.grade', { subjectFacultyId: rows[0].faculty_id })) {
+          return json({ error: 'Forbidden' }, 403);
+        }
+        await tidbQuery(env, 'DELETE FROM assignments WHERE id = ?', [asgDel[1]]);
+        // Also remove the auto-posted offline notice if one was created
+        if (rows[0].mode === 'offline') {
+          await tidbQuery(env, 'DELETE FROM announcements WHERE title = ?', [`Offline Assignment (Active): ${rows[0].title}`.slice(0, 200)]);
+        }
+        await auditLog(env, user.email, 'assignment.delete', asgDel[1], rows[0].title);
+        return json({ ok: true });
       }
 
       const submitMatch = pathname.match(/^\/api\/assignments\/([^/]+)\/submit$/);
