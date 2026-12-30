@@ -239,6 +239,11 @@ export default {
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) return json({ error: data.msg || data.message || data.error_description || `Signup failed (${res.status}).` }, 400);
+        // Supabase returns HTTP 200 with empty identities[] when the email is already registered.
+        const identities = data.identities || data.user?.identities;
+        if (Array.isArray(identities) && identities.length === 0) {
+          return json({ error: 'An account with this email already exists. Switch to Sign in and use your original password.' }, 409);
+        }
         return json({ ok: true, user: { id: data.user?.id || data.id, email: data.user?.email || data.email } }, 201);
       }
 
