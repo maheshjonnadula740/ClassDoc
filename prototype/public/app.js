@@ -741,6 +741,7 @@ function renderOverview() {
   });
 
   document.getElementById('jump-due48')?.addEventListener('click', () => {
+    assignmentStatusFilter = 'pending';
     currentTab = 'assignments';
     location.hash = 'assignments';
     renderChrome();

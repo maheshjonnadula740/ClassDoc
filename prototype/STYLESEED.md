@@ -1,36 +1,29 @@
-# STYLESEED — ClassHub Design Lock
+# STYLESEED — ClassHub Institutional Minimalism Lock
 
-> Inspired by `bitjaru/styleseed`: one locked specification so every screen stays cohesive, calm, and legible—never generic AI slop.
+**Design direction:** Institutional Minimalism — established university software, not trendy AI-generated SaaS.
 
-## 1. Visual Character
-- **Aesthetic:** Editorial academic paper-and-ink (inspired by printed course catalogs, Linear, and Stripe Docs).
-- **Avoid:** Neon gradients, glassmorphism cards, decorative blur blobs, rainbow badges, oversized icons, or fake dashboards.
-
-## 2. Locked Tokens
-| Token | Value | Usage |
+## Core Palette
+| Token | Hex | Usage |
 |---|---|---|
-| `--bg` | `#fafaf9` | Warm off-white page canvas |
-| `--surface` | `#ffffff` | Cards, tables, composers |
-| `--subtle` | `#f4f4f5` | Active nav chip, neutral tags |
-| `--border` | `#e7e5e4` | Hairline dividers and card outlines |
-| `--border-strong` | `#d6d3d1` | Inputs and secondary buttons |
-| `--text` | `#18181b` | Primary ink, headings, primary buttons |
-| `--muted` | `#6b7280` | Metadata, timestamps, secondary copy |
-| `--link` | `#1e40af` | Inline external links only (single accent) |
-| `--ok` | `#15803d` | Graded / submitted / published status |
-| `--warn` | `#9a3412` | Draft / pending review status |
-| `--danger` | `#b91c1c` | Destructive hover and error toasts |
-| `--radius` | `6px` | Consistent across cards, inputs, buttons |
+| `--navy` | `#172B4D` | Primary text, headings |
+| `--blue` | `#2563EB` | Primary actions, links, active nav (interaction only) |
+| `--bg` | `#F5F7FA` | Main canvas |
+| `--surface` | `#FFFFFF` | Cards, sidebar, header, panels |
+| `--text-secondary` | `#344054` | Body text |
+| `--muted` | `#667085` | Metadata, timestamps |
+| `--border` | `#E2E8F0` | Card/sidebar/header borders |
+| `--border-strong` | `#D0D5DD` | Inputs & secondary buttons |
+| `--subtle` | `#E9EEF5` | Subtle neutral fills |
+| `--active-bg` | `#EFF6FF` | Active navigation background |
+| `--ok` | `#15803D` | Success |
+| `--warn` | `#B45309` | Warning |
+| `--danger` | `#B42318` | Error / destructive |
+| `--info` | `#0369A1` | Information |
 
-## 3. Typography & Rhythm
-- **Font stack:** System geometric sans (`-apple-system`, `Inter`, `Segoe UI`, `Roboto`, sans-serif).
-- **Scale:** Page title `22px / 600 / -0.025em`; Section heading `12px / 600 / uppercase / 0.06em`; Item title `14.5px / 500`; Body `13.5–14px / 400`; Meta `12px`.
-- **Numerals:** `font-variant-numeric: tabular-nums` on every date, time, mark, and count.
-- **Container:** Single centered column, `max-width: 960px`, generous vertical spacing (`24–36px` between sections).
-
-## 4. Craft Rules (Gates)
-1. Every form control has an explicit `<label for="...">`.
-2. Checkboxes and focus outlines use `--text` (never clashing default browser blue).
-3. Destructive actions (`Remove`) are visually separated from informational tags.
-4. Mobile (`≤720px`) stacks header cleanly in two rows and scrolls wide tables inside `.table-wrap`.
-5. Zero unrequested animation—fast `120ms` color/background hover transitions only.
+## Global Standards
+- **Font:** Inter (`26px/650` page heading, `17px/600` section heading, `16px/600` card heading, `14px/400` body, `12px/450` metadata, `13px/500` nav) + JetBrains Mono for Roll No / codes / time slots.
+- **Layout:** Sidebar `232px` (nav items `40px` tall, `12px` pad, `18px` icons), Header `60px`, Content `max-width: 1200px`, `padding: 32px`.
+- **Radii:** Cards `10px`, Buttons & Inputs `7px`.
+- **Shadows:** None by default; extremely subtle hover shadow only on clickable cards.
+- **Motion:** `150–200ms ease` only.
+- **Focus:** `2px` blue focus ring (`#2563EB`).
