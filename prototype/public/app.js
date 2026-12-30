@@ -16,10 +16,7 @@ const signoutBtn = document.getElementById('signout-btn');
 const roleHintEl = document.getElementById('role-hint');
 const toastEl = document.getElementById('toast');
 
-function defaultTabForRole(role) {
-  if (role === 'main_admin') return 'pages';
-  if (role === 'faculty') return 'materials';
-  if (role === 'cr_admin') return 'announcements';
+function defaultTabForRole() {
   return 'overview';
 }
 
@@ -965,71 +962,72 @@ function renderPages() {
   appEl.innerHTML = `
     <div class="page-header">
       <div>
-        <h1 class="page-title">Pages &amp; Stack</h1>
-        <p class="page-subtitle">Course handbook pages (CMS) and active cloud service wiring.</p>
+        <h1 class="page-title">Pages</h1>
+        <p class="page-subtitle">Course handbook pages, policies, and guides.</p>
       </div>
     </div>
-
-    <div class="stack-grid">
-      <div class="stack-card"><div class="stack-label">Auth / OAuth</div><div class="stack-value">${esc(st.auth === 'supabase' ? 'supabase' : 'scrypt + HMAC')}</div></div>
-      <div class="stack-card"><div class="stack-label">Database</div><div class="stack-value">${esc(st.db || 'sqlite')}</div></div>
-      <div class="stack-card"><div class="stack-label">Storage</div><div class="stack-value">${esc(st.storage || 'url-links')}</div></div>
-      <div class="stack-card"><div class="stack-label">CDN / CDS</div><div class="stack-value">${esc(st.cdn || 'not-set')}</div></div>
-      <div class="stack-card"><div class="stack-label">CMS</div><div class="stack-value">${esc(st.cms || 'sqlite-pages')}</div></div>
-    </div>
-
-    <section class="section">
-      <h2 class="section-heading">Rank Hierarchy &amp; Permissions</h2>
-      <div class="table-wrap">
-        <table class="tt">
-          <thead>
-            <tr>
-              <th>Rank</th>
-              <th>Role</th>
-              <th>Scope</th>
-              <th>Capabilities</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${(state.role_meta || [])
-              .map(
-                (r) => `
-              <tr class="${r.role === state.user.role ? 'row-active' : ''}">
-                <td class="mono"><strong>${r.rank}</strong></td>
-                <td><strong>${esc(r.label)}</strong>${r.role === state.user.role ? ' <span class="tag tag-ok">You</span>' : ''}</td>
-                <td>${esc(r.scope)}</td>
-                <td style="color:#3f3f46">${esc(r.capabilities)}</td>
-              </tr>`
-              )
-              .join('')}
-          </tbody>
-        </table>
-      </div>
-    </section>
 
     ${
       state.user.role === 'main_admin'
         ? `<details class="composer">
-            <summary>Add subject</summary>
-            <form class="form" id="subject-form">
-              <div class="form-row">
-                <div class="field">
-                  <label for="sub-code">Subject code</label>
-                  <input id="sub-code" class="input" name="code" placeholder="e.g. AI301" required />
+            <summary>System &amp; admin tools</summary>
+            <div style="padding:16px">
+              <div class="stack-grid" style="margin-bottom:20px">
+                <div class="stack-card"><div class="stack-label">Auth / OAuth</div><div class="stack-value">${esc(st.auth === 'supabase' ? 'supabase' : 'local')}</div></div>
+                <div class="stack-card"><div class="stack-label">Database</div><div class="stack-value">${esc(st.db || 'tidb')}</div></div>
+                <div class="stack-card"><div class="stack-label">Storage</div><div class="stack-value">${esc(st.storage || 'supabase-storage')}</div></div>
+                <div class="stack-card"><div class="stack-label">CDN / CDS</div><div class="stack-value">${esc(st.cdn || 'supabase-cdn')}</div></div>
+                <div class="stack-card"><div class="stack-label">CMS</div><div class="stack-value">${esc(st.cms || 'tidb-pages')}</div></div>
+              </div>
+
+              <h2 class="section-heading">Rank Hierarchy &amp; Permissions</h2>
+              <div class="table-wrap" style="margin-bottom:20px">
+                <table class="tt">
+                  <thead>
+                    <tr>
+                      <th>Rank</th>
+                      <th>Role</th>
+                      <th>Scope</th>
+                      <th>Capabilities</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${(state.role_meta || [])
+                      .map(
+                        (r) => `
+                      <tr class="${r.role === state.user.role ? 'row-active' : ''}">
+                        <td class="mono"><strong>${r.rank}</strong></td>
+                        <td><strong>${esc(r.label)}</strong>${r.role === state.user.role ? ' <span class="tag tag-ok">You</span>' : ''}</td>
+                        <td>${esc(r.scope)}</td>
+                        <td style="color:#3f3f46">${esc(r.capabilities)}</td>
+                      </tr>`
+                      )
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>
+
+              <h2 class="section-heading">Add Subject</h2>
+              <form class="form" id="subject-form" style="padding:0">
+                <div class="form-row">
+                  <div class="field">
+                    <label for="sub-code">Subject code</label>
+                    <input id="sub-code" class="input" name="code" placeholder="e.g. AI301" required />
+                  </div>
+                  <div class="field">
+                    <label for="sub-name">Subject name</label>
+                    <input id="sub-name" class="input" name="name" placeholder="e.g. Machine Learning" required />
+                  </div>
                 </div>
                 <div class="field">
-                  <label for="sub-name">Subject name</label>
-                  <input id="sub-name" class="input" name="name" placeholder="e.g. Machine Learning" required />
+                  <label for="sub-faculty">Assigned faculty / owner</label>
+                  <select id="sub-faculty" class="select" name="faculty_id">
+                    ${state.users.map((u) => `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.email)})</option>`).join('')}
+                  </select>
                 </div>
-              </div>
-              <div class="field">
-                <label for="sub-faculty">Assigned faculty / owner</label>
-                <select id="sub-faculty" class="select" name="faculty_id">
-                  ${state.users.map((u) => `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.email)})</option>`).join('')}
-                </select>
-              </div>
-              <div><button class="btn btn-primary" type="submit">Add subject</button></div>
-            </form>
+                <div><button class="btn btn-primary" type="submit">Add subject</button></div>
+              </form>
+            </div>
           </details>`
         : ''
     }
