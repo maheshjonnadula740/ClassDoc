@@ -304,6 +304,39 @@ export default {
         return json({ ok: true });
       }
 
+      if (req.method === 'POST' && pathname === '/api/subjects') {
+        if (!hasMinRank(user, 'main_admin')) return json({ error: 'Only Main Admin can add subjects.' }, 403);
+        const body = await req.json().catch(() => ({}));
+        const code = String(body.code || '').trim().toUpperCase();
+        const name = String(body.name || '').trim();
+        const facultyId = String(body.faculty_id || user.id).trim();
+        if (!code || !name) return json({ error: 'Subject code and name are required.' }, 400);
+        const id = `sub-${code.toLowerCase().replace(/[^a-z0-9]+/g, '')}-${crypto.randomUUID().slice(0, 4)}`;
+        await tidbQuery(env, 'INSERT INTO subjects (id, code, name, faculty_id) VALUES (?, ?, ?, ?)', [id, code, name, facultyId]);
+        return json({ id }, 201);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/timetable') {
+        if (!hasMinRank(user, 'faculty')) return json({ error: 'Only faculty or Main Admin can edit timetables.' }, 403);
+        const body = await req.json().catch(() => ({}));
+        const sectionId = String(body.section_id || '').trim();
+        const subjectId = String(body.subject_id || '').trim();
+        const day = String(body.day || '').trim();
+        const startTime = String(body.start_time || '').trim();
+        const endTime = String(body.end_time || '').trim();
+        const room = String(body.room || '').trim();
+        if (!sectionId || !subjectId || !['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(day) || !startTime || !endTime || !room) {
+          return json({ error: 'All timetable fields are required.' }, 400);
+        }
+        const id = `tt-${crypto.randomUUID().slice(0, 8)}`;
+        await tidbQuery(
+          env,
+          'INSERT INTO timetable_entries (id, section_id, subject_id, day, start_time, end_time, room) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [id, sectionId, subjectId, day, startTime, endTime, room]
+        );
+        return json({ id }, 201);
+      }
+
       return json({ error: 'Not found' }, 404);
     } catch (err) {
       return json({ error: err.message || 'Internal server error' }, 500);

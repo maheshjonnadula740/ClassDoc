@@ -852,6 +852,49 @@ function renderTimetable() {
     </div>
 
     ${
+      canSwitchSection && state.subjects.length
+        ? `<details class="composer">
+            <summary>Add timetable slot</summary>
+            <form class="form" id="tt-form">
+              <div class="form-row">
+                <div class="field">
+                  <label for="tt-subject">Subject</label>
+                  <select id="tt-subject" class="select" name="subject_id" required>
+                    ${state.subjects.map((s) => `<option value="${esc(s.id)}">${esc(s.code)} — ${esc(s.name)}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="tt-day">Day</label>
+                  <select id="tt-day" class="select" name="day" required>
+                    <option value="Mon">Mon</option>
+                    <option value="Tue">Tue</option>
+                    <option value="Wed">Wed</option>
+                    <option value="Thu">Thu</option>
+                    <option value="Fri">Fri</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="field">
+                  <label for="tt-start">Start time</label>
+                  <input id="tt-start" class="input" type="time" name="start_time" value="09:00" required />
+                </div>
+                <div class="field">
+                  <label for="tt-end">End time</label>
+                  <input id="tt-end" class="input" type="time" name="end_time" value="10:00" required />
+                </div>
+              </div>
+              <div class="field">
+                <label for="tt-room">Room</label>
+                <input id="tt-room" class="input" name="room" placeholder="e.g. 301 or Lab 1" required />
+              </div>
+              <div><button class="btn btn-primary" type="submit">Add slot</button></div>
+            </form>
+          </details>`
+        : ''
+    }
+
+    ${
       state.timetable.length
         ? `<div class="table-wrap"><table class="tt">
             <thead>
@@ -888,6 +931,31 @@ function renderTimetable() {
       await refresh();
     })
   );
+
+  const ttForm = document.getElementById('tt-form');
+  if (ttForm) {
+    ttForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(ttForm);
+      try {
+        await api('/api/timetable', {
+          method: 'POST',
+          body: JSON.stringify({
+            section_id: state.timetable_section_id,
+            subject_id: fd.get('subject_id'),
+            day: fd.get('day'),
+            start_time: fd.get('start_time'),
+            end_time: fd.get('end_time'),
+            room: fd.get('room'),
+          }),
+        });
+        showToast('Timetable slot added');
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
 }
 
 function renderPages() {
@@ -938,6 +1006,33 @@ function renderPages() {
         </table>
       </div>
     </section>
+
+    ${
+      state.user.role === 'main_admin'
+        ? `<details class="composer">
+            <summary>Add subject</summary>
+            <form class="form" id="subject-form">
+              <div class="form-row">
+                <div class="field">
+                  <label for="sub-code">Subject code</label>
+                  <input id="sub-code" class="input" name="code" placeholder="e.g. AI301" required />
+                </div>
+                <div class="field">
+                  <label for="sub-name">Subject name</label>
+                  <input id="sub-name" class="input" name="name" placeholder="e.g. Machine Learning" required />
+                </div>
+              </div>
+              <div class="field">
+                <label for="sub-faculty">Assigned faculty / owner</label>
+                <select id="sub-faculty" class="select" name="faculty_id">
+                  ${state.users.map((u) => `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.email)})</option>`).join('')}
+                </select>
+              </div>
+              <div><button class="btn btn-primary" type="submit">Add subject</button></div>
+            </form>
+          </details>`
+        : ''
+    }
 
     ${
       canEdit
@@ -1007,6 +1102,28 @@ function renderPages() {
       }
     })
   );
+
+  const subjectForm = document.getElementById('subject-form');
+  if (subjectForm) {
+    subjectForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(subjectForm);
+      try {
+        await api('/api/subjects', {
+          method: 'POST',
+          body: JSON.stringify({
+            code: fd.get('code'),
+            name: fd.get('name'),
+            faculty_id: fd.get('faculty_id'),
+          }),
+        });
+        showToast('Subject added');
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
 
   const form = document.getElementById('cms-form');
   if (form) {
