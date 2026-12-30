@@ -699,6 +699,28 @@ a:hover {
   border-color: var(--danger-border);
 }
 
+/* Pop & disappear animation on delete */
+.is-popping {
+  pointer-events: none;
+  transform-origin: center;
+  animation: popOut 320ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+@keyframes popOut {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  35% {
+    opacity: 0.95;
+    transform: scale(1.025);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.82) translateY(-6px);
+  }
+}
+
 /* Composers & forms */
 details.composer {
   margin-bottom: 20px;

@@ -77,10 +77,13 @@ function bindHoldToDelete(selector, onConfirm) {
       cancel();
       btn.classList.add('is-holding');
       btn.textContent = 'Hold…';
-      timer = setTimeout(() => {
+      timer = setTimeout(async () => {
         timer = null;
         btn.classList.remove('is-holding');
-        onConfirm(btn);
+        const target = btn.closest('.list-item, tr, .panel');
+        if (target) target.classList.add('is-popping');
+        await new Promise((r) => setTimeout(r, 290));
+        await onConfirm(btn);
       }, 1000);
     });
     btn.addEventListener('pointerup', cancel);
@@ -209,6 +212,7 @@ function showToast(msg, isError = false) {
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
+    cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },
     ...options,
   });

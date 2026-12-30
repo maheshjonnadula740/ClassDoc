@@ -426,7 +426,7 @@ export default {
           timetable_section_id: timetableSectionId,
           cms_pages: cmsPages.map((p) => ({ ...p, can_edit: hasMinRank(user, 'faculty') || p.author_id === user.id })),
           stack: { auth: 'supabase', allowed_email_domain: domain, demo_mode: false, db: 'tidb', storage: 'supabase-storage', cdn: 'supabase-cdn', cms: 'tidb-pages' },
-        }, 200, { 'Cache-Control': 'private, max-age=10' });
+        }, 200, { 'Cache-Control': 'no-store' });
       }
 
       if (req.method === 'POST' && pathname === '/api/announcements') {
