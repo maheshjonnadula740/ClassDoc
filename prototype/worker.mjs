@@ -570,6 +570,101 @@ export default {
         return json({ ok: true });
       }
 
+      // --- Milestone 2: Supabase Storage uploads (forwards caller JWT so Storage RLS enforces access) ---
+      if (req.method === 'POST' && pathname === '/api/storage/upload') {
+        const token = getCookie(req, 'sb_access_token') || (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+        if (!token) return json({ error: 'Authentication required.' }, 401);
+
+        const form = await req.formData().catch(() => null);
+        if (!form) return json({ error: 'Expected multipart form upload.' }, 400);
+        const bucket = String(form.get('bucket') || 'materials').trim();
+        const file = form.get('file');
+        if (!(file instanceof File)) return json({ error: 'Please select a file to upload.' }, 400);
+
+        const rules = {
+          materials: {
+            maxBytes: 25 * 1024 * 1024,
+            minRank: 30,
+            types: [
+              'application/pdf',
+              'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+              'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+              'image/png',
+              'image/jpeg',
+              'image/webp',
+            ],
+          },
+          submissions: {
+            maxBytes: 20 * 1024 * 1024,
+            minRank: 10,
+            types: [
+              'application/pdf',
+              'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+              'application/zip',
+              'image/png',
+              'image/jpeg',
+              'image/webp',
+            ],
+          },
+        };
+        const rule = rules[bucket];
+        if (!rule) return json({ error: 'Invalid storage bucket.' }, 400);
+        if (user.rank < rule.minRank) return json({ error: 'You do not have permission to upload to this bucket.' }, 403);
+        if (file.size === 0) return json({ error: 'File is empty.' }, 400);
+        if (file.size > rule.maxBytes) {
+          return json({ error: `File is too large. Max allowed is ${Math.round(rule.maxBytes / (1024 * 1024))} MB.` }, 400);
+        }
+        if (!rule.types.includes(file.type)) {
+          return json({ error: 'Unsupported file type. Upload a PDF, DOCX, PPTX, ZIP, PNG, JPEG, or WebP file.' }, 400);
+        }
+
+        const safeName = file.name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'file';
+        const objectPath = `${user.id}/${Date.now()}-${safeName}`;
+        const uploadRes = await fetch(`${env.SUPABASE_URL}/storage/v1/object/${bucket}/${objectPath}`, {
+          method: 'POST',
+          headers: {
+            apikey: env.SUPABASE_ANON_KEY,
+            Authorization: `Bearer ${token}`,
+            'Content-Type': file.type,
+            'x-upsert': 'false',
+          },
+          body: await file.arrayBuffer(),
+        });
+        const uploadData = await uploadRes.json().catch(() => ({}));
+        if (!uploadRes.ok) {
+          return json({ error: uploadData.message || uploadData.error || `Upload failed (${uploadRes.status}).` }, uploadRes.status);
+        }
+        const publicUrl = bucket === 'materials'
+          ? `${env.SUPABASE_URL}/storage/v1/object/public/materials/${objectPath}`
+          : `/api/storage/signed?bucket=${bucket}&path=${encodeURIComponent(objectPath)}`;
+        return json({ ok: true, bucket, path: objectPath, url: publicUrl }, 201);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/storage/signed') {
+        const token = getCookie(req, 'sb_access_token') || (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+        const bucket = url.searchParams.get('bucket') || 'submissions';
+        const objectPath = url.searchParams.get('path') || '';
+        if (bucket !== 'submissions' || !objectPath) return json({ error: 'Invalid file request.' }, 400);
+        const ownerPrefix = objectPath.split('/')[0];
+        if (ownerPrefix !== user.id && !hasMinRank(user, 'faculty')) {
+          return json({ error: 'Forbidden' }, 403);
+        }
+        const signRes = await fetch(`${env.SUPABASE_URL}/storage/v1/object/sign/${bucket}/${objectPath}`, {
+          method: 'POST',
+          headers: {
+            apikey: env.SUPABASE_ANON_KEY,
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ expiresIn: 120 }),
+        });
+        const signData = await signRes.json().catch(() => ({}));
+        if (!signRes.ok || !signData.signedURL) {
+          return json({ error: signData.message || 'Could not generate download link.' }, 400);
+        }
+        return Response.redirect(`${env.SUPABASE_URL}/storage/v1${signData.signedURL}`, 302);
+      }
+
       if (req.method === 'GET' && pathname === '/api/admin/allowlist') {
         if (!hasMinRank(user, 'faculty')) return json({ error: 'Forbidden' }, 403);
         const rows = await tidbQuery(

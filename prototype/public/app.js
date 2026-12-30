@@ -432,7 +432,12 @@ function renderMaterials() {
                 <input id="mat-title" class="input" name="title" placeholder="e.g. Unit 3 — Decision Trees" required />
               </div>
               <div class="field">
-                <label for="mat-url">URL</label>
+                <label for="mat-file">Upload file (optional — PDF, PPTX, DOCX, image, max 25 MB)</label>
+                <input id="mat-file" class="input" type="file" accept=".pdf,.pptx,.docx,.png,.jpg,.jpeg,.webp" />
+                <span id="mat-upload-status" class="item-meta" style="margin-top:2px"></span>
+              </div>
+              <div class="field">
+                <label for="mat-url">URL (auto-filled on upload, or paste link)</label>
                 <input id="mat-url" class="input" name="url" type="url" placeholder="https://..." required />
               </div>
               <div class="field">
@@ -499,6 +504,32 @@ function renderMaterials() {
 
   const form = document.getElementById('material-form');
   if (form) {
+    const fileInput = document.getElementById('mat-file');
+    const urlInput = document.getElementById('mat-url');
+    const statusEl = document.getElementById('mat-upload-status');
+    if (fileInput) {
+      fileInput.addEventListener('change', async () => {
+        const file = fileInput.files?.[0];
+        if (!file) return;
+        statusEl.textContent = `Uploading ${file.name}...`;
+        statusEl.style.color = 'var(--muted)';
+        const fd = new FormData();
+        fd.append('bucket', 'materials');
+        fd.append('file', file);
+        try {
+          const res = await fetch('/api/storage/upload', { method: 'POST', body: fd });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `Upload failed (${res.status})`);
+          urlInput.value = data.url;
+          statusEl.textContent = `Uploaded: ${file.name}`;
+          statusEl.style.color = 'var(--ok)';
+        } catch (err) {
+          statusEl.textContent = err.message;
+          statusEl.style.color = 'var(--danger)';
+        }
+      });
+    }
+
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(form);
