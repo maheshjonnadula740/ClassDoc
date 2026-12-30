@@ -1,7 +1,12 @@
 let state = null;
 let currentTab = (location.hash || '#overview').slice(1);
 let materialSubjectFilter = 'all';
+let materialUnitFilter = 'all';
+let materialTypeFilter = 'all';
 let timetableSectionFilter = null;
+let timetableDayFilter = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date().getDay()];
+if (!['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(timetableDayFilter)) timetableDayFilter = 'all';
+let timetableBatchFilter = 'all';
 let searchQuery = '';
 let assignmentStatusFilter = 'all';
 let knownAnnIds = null;
@@ -116,11 +121,81 @@ function fmtDate(iso) {
 }
 
 function fmtRelative(iso) {
-  const days = Math.ceil((new Date(iso).getTime() - Date.now()) / 86400_000);
-  if (days < 0) return `Overdue (${fmtDate(iso)})`;
-  if (days === 0) return 'Due today';
-  if (days === 1) return 'Due tomorrow';
+  const diffMs = new Date(iso).getTime() - Date.now();
+  const hours = Math.ceil(diffMs / 3600_000);
+  const days = Math.ceil(diffMs / 86400_000);
+  if (diffMs < 0) return `Overdue · ${fmtDate(iso)}`;
+  if (hours <= 24) return `Due in ${Math.max(1, hours)}h · ${fmtDate(iso)}`;
+  if (days === 1) return `Due tomorrow · ${fmtDate(iso)}`;
   return `Due in ${days} days · ${fmtDate(iso)}`;
+}
+
+function dueBadge(asg) {
+  if (asg.my_submission?.marks !== null && asg.my_submission?.marks !== undefined) {
+    return `<span class="tag tag-ok">Graded ${asg.my_submission.marks}/${asg.max_marks}</span>`;
+  }
+  if (asg.my_submission) return `<span class="tag tag-ok">Submitted</span>`;
+  if (asg.mode === 'offline') return `<span class="tag tag-ok">Active · Offline</span>`;
+  const diffHrs = (new Date(asg.due_at).getTime() - Date.now()) / 3600_000;
+  if (diffHrs < 0) return `<span class="tag tag-urgent">Overdue</span>`;
+  if (diffHrs <= 48) return `<span class="tag tag-warn">Due soon</span>`;
+  return `<span class="tag">Online</span>`;
+}
+
+function timeToMinutes(hhmm) {
+  const [h, m] = String(hhmm || '0:0').split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+function isClassLiveNow(entry) {
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const now = new Date();
+  if (entry.day !== days[now.getDay()]) return false;
+  const cur = now.getHours() * 60 + now.getMinutes();
+  return cur >= timeToMinutes(entry.start_time) && cur <= timeToMinutes(entry.end_time);
+}
+
+function getNextClassToday(timetable) {
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const now = new Date();
+  const today = days[now.getDay()];
+  const cur = now.getHours() * 60 + now.getMinutes();
+  const todays = (timetable || []).filter((t) => t.day === today).sort((a, b) => timeToMinutes(a.start_time) - timeToMinutes(b.start_time));
+  const live = todays.find((t) => cur >= timeToMinutes(t.start_time) && cur <= timeToMinutes(t.end_time));
+  if (live) return { entry: live, label: `Live now · Room ${live.room}` };
+  const upcoming = todays.find((t) => timeToMinutes(t.start_time) > cur);
+  if (upcoming) {
+    const mins = timeToMinutes(upcoming.start_time) - cur;
+    const label = mins < 60 ? `In ${mins}m · Room ${upcoming.room}` : `In ${Math.floor(mins / 60)}h ${mins % 60}m · Room ${upcoming.room}`;
+    return { entry: upcoming, label };
+  }
+  return null;
+}
+
+function downloadIcs(asg) {
+  const start = new Date(asg.due_at);
+  const end = new Date(start.getTime() + 30 * 60_000);
+  const stamp = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const ics = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//ClassHub//VVITU//EN',
+    'BEGIN:VEVENT',
+    `UID:${asg.id}@classhub.vvitu`,
+    `DTSTAMP:${stamp(new Date())}`,
+    `DTSTART:${stamp(start)}`,
+    `DTEND:${stamp(end)}`,
+    `SUMMARY:${asg.subject_code}: ${asg.title}`,
+    `DESCRIPTION:${String(asg.instructions || '').replace(/\n/g, ' ')}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n');
+  const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${asg.subject_code}-${asg.id}.ics`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 let toastTimer;
@@ -459,40 +534,67 @@ function mySubjects() {
 }
 
 function renderOverview() {
-  const pendingCount = state.assignments.filter((a) =>
-    state.user.role === 'student' || state.user.role === 'cr_admin' ? !a.my_submission : true
-  ).length;
   const sectionLabel = state.user.section_id ? `Section ${state.user.section_id.replace('sec-', '').toUpperCase()}` : 'All sections';
-
-  const latestAnnouncements = state.announcements.slice(0, 3);
-  const upcomingAssignments = state.assignments.slice(0, 3);
+  const nextClass = getNextClassToday(state.timetable);
+  const due48 = state.assignments.filter((a) => {
+    const hrs = (new Date(a.due_at).getTime() - Date.now()) / 3600_000;
+    return hrs >= 0 && hrs <= 48 && !a.my_submission;
+  });
+  const pinned = state.announcements.find((a) => a.is_pinned || a.urgency === 'urgent') || state.announcements[0] || null;
+  const recentMaterials = state.materials.slice(0, 4);
+  const latestAnnouncements = state.announcements.slice(0, 4);
 
   appEl.innerHTML = `
     <div class="page-header">
       <div>
-        <h1 class="page-title">${esc(state.user.name)} <span class="tag tag-rank">Rank ${state.user.rank ?? ''}</span></h1>
-        <p class="page-subtitle">${ROLE_LABELS[state.user.role]} · ${sectionLabel}${state.user.roll_number ? ` · ${esc(state.user.roll_number)}` : ''}</p>
+        <h1 class="page-title">${esc(state.user.name)} <span class="tag tag-accent">Rank ${state.user.rank ?? ''}</span></h1>
+        <p class="page-subtitle">${ROLE_LABELS[state.user.role]} · ${sectionLabel}${state.user.roll_number ? ` · <span class="mono">${esc(state.user.roll_number)}</span>` : ''}</p>
       </div>
     </div>
 
     <div class="summary-row">
       <div class="stat">
-        <div class="stat-value">${state.materials.length}</div>
-        <div class="stat-label">Shared materials</div>
+        <div class="stat-kicker">Next Class Today</div>
+        <div class="stat-value">${nextClass ? esc(nextClass.entry.subject_name) : 'No more classes'}</div>
+        <div class="stat-meta">${nextClass ? `${esc(nextClass.label)} · <span class="mono">${esc(nextClass.entry.start_time)}</span>` : 'Enjoy your free time'}</div>
       </div>
-      <div class="stat">
-        <div class="stat-value">${pendingCount}</div>
-        <div class="stat-label">${state.user.role === 'faculty' || state.user.role === 'main_admin' ? 'Active assignments' : 'Pending assignments'}</div>
+      <div class="stat" style="cursor:pointer" id="jump-due48">
+        <div class="stat-kicker">Due in 48 Hours</div>
+        <div class="stat-value">${due48.length} ${due48.length === 1 ? 'task' : 'tasks'}</div>
+        <div class="stat-meta">${due48.length ? esc(due48[0].title) : 'All caught up — view Assignments →'}</div>
       </div>
-      <div class="stat">
-        <div class="stat-value">${state.announcements.length}</div>
-        <div class="stat-label">Announcements</div>
+      <div class="stat" style="cursor:pointer" id="jump-pinned">
+        <div class="stat-kicker">Pinned Circular</div>
+        <div class="stat-value">${pinned ? esc(pinned.title) : 'None yet'}</div>
+        <div class="stat-meta">${pinned ? `${esc(pinned.author_name)} · ${fmtDate(pinned.created_at)}` : 'No active circulars'}</div>
       </div>
     </div>
 
     <div class="two-col">
       <section class="section">
-        <h2 class="section-heading">Recent Announcements</h2>
+        <h2 class="section-heading">Recent Materials</h2>
+        <div class="panel">
+          ${
+            recentMaterials.length
+              ? `<ul class="list">${recentMaterials
+                  .map(
+                    (m) => `
+                <li class="list-item">
+                  <div class="item-top">
+                    <h3 class="item-title"><a href="${esc(safeUrl(m.url))}" target="_blank" rel="noreferrer">${esc(m.title)}</a></h3>
+                    <span class="tag">${esc(m.kind)}</span>
+                  </div>
+                  <div class="item-meta">${esc(m.subject_name)}${m.unit ? ` · ${esc(m.unit)}` : ''} · Updated ${fmtDate(m.created_at)}</div>
+                </li>`
+                  )
+                  .join('')}</ul>`
+              : `<div class="empty">No materials published yet.</div>`
+          }
+        </div>
+      </section>
+
+      <section class="section">
+        <h2 class="section-heading">Latest Announcements</h2>
         <div class="panel">
           ${
             latestAnnouncements.length
@@ -502,7 +604,13 @@ function renderOverview() {
                 <li class="list-item">
                   <div class="item-top">
                     <h3 class="item-title">${esc(a.title)}</h3>
-                    <span class="mono" style="font-size:12px">${fmtDate(a.created_at)}</span>
+                    ${
+                      a.urgency === 'urgent'
+                        ? `<span class="tag tag-urgent">Urgent</span>`
+                        : a.is_pinned
+                          ? `<span class="tag tag-accent">Pinned</span>`
+                          : `<span class="mono" style="font-size:11.5px">${fmtDate(a.created_at)}</span>`
+                    }
                   </div>
                   <p class="item-body">${esc(a.body)}</p>
                   <div class="item-meta">${esc(a.author_name)} · ${a.section_ids.map(sectionShort).join(', ')}</div>
@@ -513,42 +621,32 @@ function renderOverview() {
           }
         </div>
       </section>
-
-      <section class="section">
-        <h2 class="section-heading">Upcoming Deadlines</h2>
-        <div class="panel">
-          ${
-            upcomingAssignments.length
-              ? `<ul class="list">${upcomingAssignments
-                  .map(
-                    (a) => `
-                <li class="list-item">
-                  <div class="item-top">
-                    <h3 class="item-title">${esc(a.title)}</h3>
-                    ${
-                      a.my_submission
-                        ? `<span class="tag tag-ok">${a.my_submission.marks !== null ? `${a.my_submission.marks}/${a.max_marks}` : 'Submitted'}</span>`
-                        : `<span class="tag">${a.max_marks} pts</span>`
-                    }
-                  </div>
-                  <div class="item-meta">${esc(a.subject_code)} · ${fmtRelative(a.due_at)}</div>
-                </li>`
-                  )
-                  .join('')}</ul>`
-              : `<div class="empty">No upcoming assignments.</div>`
-          }
-        </div>
-      </section>
     </div>
   `;
+
+  document.getElementById('jump-due48')?.addEventListener('click', () => {
+    currentTab = 'assignments';
+    location.hash = 'assignments';
+    renderChrome();
+    renderTab();
+  });
+  document.getElementById('jump-pinned')?.addEventListener('click', () => {
+    currentTab = 'announcements';
+    location.hash = 'announcements';
+    renderChrome();
+    renderTab();
+  });
 }
 
 function renderMaterials() {
   const manageable = mySubjects();
   const q = searchQuery.trim().toLowerCase();
+  const units = [...new Set(state.materials.map((m) => m.unit).filter(Boolean))].sort();
   const visible = state.materials.filter((m) => {
     if (materialSubjectFilter !== 'all' && m.subject_id !== materialSubjectFilter) return false;
-    if (q && !`${m.title} ${m.subject_code} ${m.subject_name} ${m.kind}`.toLowerCase().includes(q)) return false;
+    if (materialUnitFilter !== 'all' && (m.unit || '') !== materialUnitFilter) return false;
+    if (materialTypeFilter !== 'all' && m.kind !== materialTypeFilter) return false;
+    if (q && !`${m.title} ${m.subject_code} ${m.subject_name} ${m.kind} ${m.unit || ''}`.toLowerCase().includes(q)) return false;
     return true;
   });
 
@@ -573,18 +671,25 @@ function renderMaterials() {
                   </select>
                 </div>
                 <div class="field">
-                  <label for="mat-kind">Kind</label>
+                  <label for="mat-kind">File type</label>
                   <select id="mat-kind" class="select" name="kind">
+                    <option value="pdf">PDF</option>
                     <option value="slides">Slides</option>
                     <option value="notes">Notes</option>
-                    <option value="pdf">PDF</option>
+                    <option value="lab">Lab Code</option>
                     <option value="link">Link</option>
                   </select>
                 </div>
               </div>
-              <div class="field">
-                <label for="mat-title">Title</label>
-                <input id="mat-title" class="input" name="title" placeholder="e.g. Unit 3 — Decision Trees" required />
+              <div class="form-row">
+                <div class="field">
+                  <label for="mat-title">Title</label>
+                  <input id="mat-title" class="input" name="title" placeholder="e.g. Unit 3 — Decision Trees" required />
+                </div>
+                <div class="field">
+                  <label for="mat-unit">Unit / Module (optional)</label>
+                  <input id="mat-unit" class="input" name="unit" placeholder="e.g. Unit 1, Lab 3" />
+                </div>
               </div>
               <div class="field">
                 <label for="mat-file">Upload file (optional — PDF, PPTX, DOCX, image, max 25 MB)</label>
@@ -605,15 +710,31 @@ function renderMaterials() {
         : ''
     }
 
-    <div class="filter-bar">
-      <input id="page-search" class="input" type="search" placeholder="Search materials (⌘K)" value="${esc(searchQuery)}" style="max-width:240px" />
-      <button class="pill ${materialSubjectFilter === 'all' ? 'active' : ''}" data-sub="all">All subjects</button>
-      ${state.subjects
-        .map(
-          (s) =>
-            `<button class="pill ${materialSubjectFilter === s.id ? 'active' : ''}" data-sub="${esc(s.id)}">${esc(s.name)}</button>`
-        )
-        .join('')}
+    <div class="sticky-filters">
+      <div class="filter-bar" style="margin-bottom:8px">
+        <input id="page-search" class="input" type="search" placeholder="Search materials (⌘K)" value="${esc(searchQuery)}" style="max-width:240px" />
+        <button class="pill ${materialSubjectFilter === 'all' ? 'active' : ''}" data-sub="all">All subjects</button>
+        ${state.subjects
+          .map(
+            (s) =>
+              `<button class="pill ${materialSubjectFilter === s.id ? 'active' : ''}" data-sub="${esc(s.id)}">${esc(s.name)}</button>`
+          )
+          .join('')}
+      </div>
+      <div class="filter-bar" style="margin-bottom:0">
+        ${['all', 'pdf', 'slides', 'lab', 'notes']
+          .map(
+            (t) =>
+              `<button class="pill ${materialTypeFilter === t ? 'active' : ''}" data-mtype="${t}">${t === 'all' ? 'All types' : t === 'lab' ? 'Lab Code' : t.toUpperCase()}</button>`
+          )
+          .join('')}
+        ${units
+          .map(
+            (u) =>
+              `<button class="pill ${materialUnitFilter === u ? 'active' : ''}" data-munit="${esc(u)}">${esc(u)}</button>`
+          )
+          .join('')}
+      </div>
     </div>
 
     <div class="panel">
@@ -649,6 +770,20 @@ function renderMaterials() {
       if (next) { next.focus(); next.setSelectionRange(pos, pos); }
     });
   }
+
+  appEl.querySelectorAll('[data-mtype]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      materialTypeFilter = btn.dataset.mtype;
+      renderMaterials();
+    })
+  );
+
+  appEl.querySelectorAll('[data-munit]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      materialUnitFilter = materialUnitFilter === btn.dataset.munit ? 'all' : btn.dataset.munit;
+      renderMaterials();
+    })
+  );
 
   appEl.querySelectorAll('[data-sub]').forEach((btn) =>
     btn.addEventListener('click', () => {
@@ -704,6 +839,7 @@ function renderMaterials() {
           body: JSON.stringify({
             subject_id: fd.get('subject_id'),
             kind: fd.get('kind'),
+            unit: fd.get('unit') || '',
             title: fd.get('title'),
             url: fd.get('url'),
             section_ids: fd.getAll('section_ids'),
@@ -720,12 +856,34 @@ function renderMaterials() {
 
 function renderAnnouncements() {
   const canPost = state.user.role !== 'student';
+  const pinned = state.announcements.filter((a) => a.is_pinned || a.urgency === 'urgent');
+  const regular = state.announcements.filter((a) => !a.is_pinned && a.urgency !== 'urgent');
+
+  const renderAnnList = (items) =>
+    items
+      .map(
+        (a) => `
+    <li class="list-item">
+      <div class="item-top">
+        <h3 class="item-title">${esc(a.title)}</h3>
+        <div class="tags">
+          ${a.urgency === 'urgent' ? `<span class="tag tag-urgent">Urgent</span>` : a.urgency === 'important' ? `<span class="tag tag-warn">Important</span>` : ''}
+          ${a.is_pinned ? `<span class="tag tag-accent">Pinned</span>` : ''}
+          ${a.section_ids.map((s) => `<span class="tag">${sectionShort(s)}</span>`).join('')}
+          ${a.can_delete ? `<button class="btn-ghost-danger" data-del-ann="${esc(a.id)}">Hold to remove</button>` : ''}
+        </div>
+      </div>
+      <p class="item-body">${esc(a.body)}</p>
+      <div class="item-meta">${esc(a.author_name)} (${ROLE_LABELS[a.author_role]}) · ${fmtDate(a.created_at)}</div>
+    </li>`
+      )
+      .join('');
 
   appEl.innerHTML = `
     <div class="page-header">
       <div>
         <h1 class="page-title">Announcements</h1>
-        <p class="page-subtitle">Section-scoped notices from faculty, CR admins, and administration.</p>
+        <p class="page-subtitle">Pinned exam circulars and routine section updates.</p>
       </div>
     </div>
 
@@ -742,6 +900,19 @@ function renderAnnouncements() {
                 <label for="ann-body">Message</label>
                 <textarea id="ann-body" class="textarea" name="body" placeholder="Write the notice details..." required></textarea>
               </div>
+              <div class="form-row">
+                <div class="field">
+                  <label for="ann-urgency">Priority</label>
+                  <select id="ann-urgency" class="select" name="urgency">
+                    <option value="normal">Routine update</option>
+                    <option value="important">Important</option>
+                    <option value="urgent">Urgent / Exam Circular</option>
+                  </select>
+                </div>
+                <div class="field" style="justify-content:flex-end">
+                  <label class="check" style="padding:8px 0"><input type="checkbox" name="is_pinned" value="1" /> Pin to top</label>
+                </div>
+              </div>
               <div class="field">
                 <label>Target sections</label>
                 <div class="checks">${sectionCheckboxes()}</div>
@@ -752,28 +923,21 @@ function renderAnnouncements() {
         : ''
     }
 
-    <div class="panel">
-      ${
-        state.announcements.length
-          ? `<ul class="list">${state.announcements
-              .map(
-                (a) => `
-            <li class="list-item">
-              <div class="item-top">
-                <h3 class="item-title">${esc(a.title)}</h3>
-                <div class="tags">
-                  ${a.section_ids.map((s) => `<span class="tag">${sectionShort(s)}</span>`).join('')}
-                  ${a.can_delete ? `<button class="btn-ghost-danger" data-del-ann="${esc(a.id)}">Hold to remove</button>` : ''}
-                </div>
-              </div>
-              <p class="item-body">${esc(a.body)}</p>
-              <div class="item-meta">${esc(a.author_name)} (${ROLE_LABELS[a.author_role]}) · ${fmtDate(a.created_at)}</div>
-            </li>`
-              )
-              .join('')}</ul>`
-          : `<div class="empty">No announcements for your section.</div>`
-      }
-    </div>
+    ${
+      pinned.length
+        ? `<section class="section">
+            <h2 class="section-heading">Pinned &amp; Exam Circulars</h2>
+            <div class="panel"><ul class="list">${renderAnnList(pinned)}</ul></div>
+          </section>`
+        : ''
+    }
+
+    <section class="section">
+      <h2 class="section-heading">${pinned.length ? 'Routine Updates' : 'All Announcements'}</h2>
+      <div class="panel">
+        ${regular.length ? `<ul class="list">${renderAnnList(regular)}</ul>` : `<div class="empty">${pinned.length ? 'No routine updates yet.' : 'No announcements for your section.'}</div>`}
+      </div>
+    </section>
   `;
 
   bindHoldToDelete('[data-del-ann]', async (btn) => {
@@ -797,6 +961,8 @@ function renderAnnouncements() {
           body: JSON.stringify({
             title: fd.get('title'),
             body: fd.get('body'),
+            urgency: fd.get('urgency') || 'normal',
+            is_pinned: Boolean(fd.get('is_pinned')),
             section_ids: fd.getAll('section_ids'),
           }),
         });
@@ -906,27 +1072,25 @@ function renderAssignments() {
               })
               .map(
                 (a) => `
-            <li class="list-item">
+            <li class="list-item ${a.is_checked ? 'item-done' : ''}">
               <div class="item-top">
-                <h3 class="item-title">${esc(a.title)}</h3>
+                <div class="check-title">
+                  <input type="checkbox" class="asg-check" data-check-asg="${esc(a.id)}" ${a.is_checked ? 'checked' : ''} aria-label="Mark ${esc(a.title)} complete" />
+                  <h3 class="item-title">${esc(a.title)}</h3>
+                </div>
                 <div class="tags">
-                  ${
-                    a.mode === 'offline'
-                      ? `<span class="tag tag-ok">Active · Offline</span>`
-                      : `<span class="tag">Online</span>`
-                  }
+                  ${dueBadge(a)}
                   <span class="tag">${a.max_marks} pts</span>
-                  <span class="tag">${esc(a.subject_code)}</span>
+                  <span class="tag mono">${esc(a.subject_code)}</span>
                   ${a.can_delete ? `<button class="btn-ghost-danger" data-del-asg="${esc(a.id)}">Hold to remove</button>` : ''}
                 </div>
               </div>
               <div class="item-meta">${fmtRelative(a.due_at)} · ${a.section_ids.map(sectionShort).join(', ')}</div>
               <p class="item-body">${esc(a.instructions)}</p>
-              ${
-                a.form_url
-                  ? `<div style="margin-top:10px"><a class="btn" href="${esc(safeUrl(a.form_url))}" target="_blank" rel="noreferrer">Open Google Form ↗</a></div>`
-                  : ''
-              }
+              <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+                ${a.form_url ? `<a class="btn btn-primary" href="${esc(safeUrl(a.form_url))}" target="_blank" rel="noreferrer">Open Google Form ↗</a>` : ''}
+                <button type="button" class="btn" data-ics-asg="${esc(a.id)}">Add to Calendar (.ics)</button>
+              </div>
 
               ${
                 isStudentLike
@@ -1013,6 +1177,26 @@ function renderAssignments() {
       }
     </div>
   `;
+
+  appEl.querySelectorAll('[data-check-asg]').forEach((chk) =>
+    chk.addEventListener('change', async () => {
+      try {
+        const res = await api(`/api/assignments/${chk.dataset.checkAsg}/toggle-check`, { method: 'POST' });
+        const target = state.assignments.find((x) => x.id === chk.dataset.checkAsg);
+        if (target) target.is_checked = res.is_checked;
+        renderAssignments();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    })
+  );
+
+  appEl.querySelectorAll('[data-ics-asg]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const target = state.assignments.find((x) => x.id === btn.dataset.icsAsg);
+      if (target) downloadIcs(target);
+    })
+  );
 
   bindHoldToDelete('[data-del-asg]', async (btn) => {
     try {
@@ -1201,8 +1385,28 @@ function renderTimetable() {
         : ''
     }
 
+    <div class="filter-bar">
+      ${['all', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri']
+        .map(
+          (d) =>
+            `<button class="pill ${timetableDayFilter === d ? 'active' : ''}" data-tt-day="${d}">${d === 'all' ? 'All days' : d}</button>`
+        )
+        .join('')}
+      <span style="flex:1"></span>
+      ${['all', 'batch a', 'batch b']
+        .map(
+          (b) =>
+            `<button class="pill ${timetableBatchFilter === b ? 'active' : ''}" data-tt-batch="${b}">${b === 'all' ? 'All batches' : b === 'batch a' ? 'Batch A' : 'Batch B'}</button>`
+        )
+        .join('')}
+    </div>
+
     ${
-      state.timetable.length
+      state.timetable.filter((t) => {
+        if (timetableDayFilter !== 'all' && t.day !== timetableDayFilter) return false;
+        if (timetableBatchFilter !== 'all' && !`${t.room} ${t.subject_name}`.toLowerCase().includes(timetableBatchFilter)) return false;
+        return true;
+      }).length
         ? `<div class="table-wrap"><table class="tt">
             <thead>
               <tr>
@@ -1215,22 +1419,42 @@ function renderTimetable() {
             </thead>
             <tbody>
               ${state.timetable
-                .map(
-                  (t) => `
-                <tr>
-                  <td><strong>${esc(t.day)}</strong></td>
+                .filter((t) => {
+                  if (timetableDayFilter !== 'all' && t.day !== timetableDayFilter) return false;
+                  if (timetableBatchFilter !== 'all' && !`${t.room} ${t.subject_name}`.toLowerCase().includes(timetableBatchFilter)) return false;
+                  return true;
+                })
+                .map((t) => {
+                  const live = isClassLiveNow(t);
+                  return `
+                <tr class="${live ? 'row-live' : ''}">
+                  <td><strong>${esc(t.day)}</strong>${live ? ' <span class="tag tag-ok">Live</span>' : ''}</td>
                   <td class="mono">${esc(t.start_time)} – ${esc(t.end_time)}</td>
                   <td>${esc(t.subject_name)} <span class="mono">(${esc(t.subject_code)})</span></td>
                   <td>${esc(t.faculty_name)}</td>
                   <td class="mono">${esc(t.room)}</td>
-                </tr>`
-                )
+                </tr>`;
+                })
                 .join('')}
             </tbody>
           </table></div>`
-        : `<div class="panel empty">No timetable entries for this section yet.</div>`
+        : `<div class="panel empty">No classes match this day / batch filter.</div>`
     }
   `;
+
+  appEl.querySelectorAll('[data-tt-day]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      timetableDayFilter = btn.dataset.ttDay;
+      renderTimetable();
+    })
+  );
+
+  appEl.querySelectorAll('[data-tt-batch]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      timetableBatchFilter = btn.dataset.ttBatch;
+      renderTimetable();
+    })
+  );
 
   appEl.querySelectorAll('[data-tt-sec]').forEach((btn) =>
     btn.addEventListener('click', async () => {
