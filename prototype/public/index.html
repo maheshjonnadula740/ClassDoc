@@ -19,7 +19,27 @@
           <button data-tab="pages" class="nav-link">Pages</button>
         </nav>
         <div class="account">
-          <button id="signout-btn" class="btn" hidden>Sign out</button>
+          <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Toggle day and night mode" title="Toggle theme">
+            <span class="theme-thumb" aria-hidden="true"></span>
+          </button>
+          <div class="profile-wrap" id="profile-wrap" hidden>
+            <button type="button" id="profile-btn" class="profile-btn" aria-haspopup="true" aria-expanded="false">
+              <span id="profile-avatar" class="profile-avatar">U</span>
+              <span id="profile-label" class="profile-label">Account</span>
+            </button>
+            <div id="profile-menu" class="profile-menu" hidden>
+              <div class="profile-head">
+                <div id="pm-name" class="pm-name"></div>
+                <div id="pm-email" class="pm-email"></div>
+              </div>
+              <div class="profile-meta">
+                <div class="pm-row"><span>Role</span><strong id="pm-role"></strong></div>
+                <div class="pm-row"><span>Roll No</span><strong id="pm-roll" class="mono"></strong></div>
+                <div class="pm-row"><span>Section</span><strong id="pm-section" class="mono"></strong></div>
+              </div>
+              <button id="signout-btn" class="pm-signout" type="button">Sign out</button>
+            </div>
+          </div>
         </div>
       </div>
     </header>

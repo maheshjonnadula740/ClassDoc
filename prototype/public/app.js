@@ -21,8 +21,68 @@ const ROLE_LABELS = {
 const appEl = document.getElementById('app');
 const navEl = document.getElementById('nav');
 const signoutBtn = document.getElementById('signout-btn');
+const profileWrap = document.getElementById('profile-wrap');
+const profileBtn = document.getElementById('profile-btn');
+const profileMenu = document.getElementById('profile-menu');
+const themeToggle = document.getElementById('theme-toggle');
 const roleHintEl = document.getElementById('role-hint');
 const toastEl = document.getElementById('toast');
+
+// Day / Night theme with squash animation
+const savedTheme = localStorage.getItem('classhub_theme') || 'light';
+document.documentElement.dataset.theme = savedTheme;
+themeToggle.addEventListener('click', () => {
+  themeToggle.classList.add('is-squashing');
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem('classhub_theme', next);
+  setTimeout(() => themeToggle.classList.remove('is-squashing'), 180);
+});
+
+// Profile dropdown toggle
+profileBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const open = profileMenu.hidden;
+  profileMenu.hidden = !open;
+  profileBtn.setAttribute('aria-expanded', String(open));
+});
+document.addEventListener('click', () => {
+  profileMenu.hidden = true;
+  profileBtn.setAttribute('aria-expanded', 'false');
+});
+
+// Hold-to-delete (1 second press) helper
+function bindHoldToDelete(selector, onConfirm) {
+  appEl.querySelectorAll(selector).forEach((btn) => {
+    let timer = null;
+    const label = btn.textContent;
+    btn.title = 'Hold 1 second to delete';
+
+    const cancel = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      btn.classList.remove('is-holding');
+      btn.textContent = label;
+    };
+
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      cancel();
+      btn.classList.add('is-holding');
+      btn.textContent = 'Hold…';
+      timer = setTimeout(() => {
+        timer = null;
+        btn.classList.remove('is-holding');
+        onConfirm(btn);
+      }, 1000);
+    });
+    btn.addEventListener('pointerup', cancel);
+    btn.addEventListener('pointerleave', cancel);
+    btn.addEventListener('pointercancel', cancel);
+  });
+}
 
 function defaultTabForRole() {
   return 'overview';
@@ -87,7 +147,8 @@ const EYE_OFF_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
 
 function renderAuthGate(mode = 'login', banner = null) {
   navEl.hidden = true;
-  signoutBtn.hidden = true;
+  profileWrap.hidden = true;
+  profileMenu.hidden = true;
   roleHintEl.textContent = 'Academic Portal';
   const isSignup = mode === 'signup';
 
@@ -331,7 +392,7 @@ async function refresh(routeByRole = false) {
     detectLiveUpdates(state);
     startLiveSync();
     navEl.hidden = false;
-    signoutBtn.hidden = false;
+    profileWrap.hidden = false;
     if (routeByRole || !location.hash) {
       currentTab = defaultTabForRole(state.user.role);
       location.hash = currentTab;
@@ -352,6 +413,20 @@ function renderChrome() {
   document.querySelectorAll('.nav-link').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === currentTab);
   });
+
+  const initials = String(state.user.name || state.user.email || 'U')
+    .split(/\s+/)
+    .map((p) => p[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+  document.getElementById('profile-avatar').textContent = initials;
+  document.getElementById('profile-label').textContent = (state.user.name || 'Account').split(' ')[0];
+  document.getElementById('pm-name').textContent = state.user.name || '';
+  document.getElementById('pm-email').textContent = state.user.email || '';
+  document.getElementById('pm-role').textContent = `${ROLE_LABELS[state.user.role] || state.user.role} (Rank ${state.user.rank ?? ''})`;
+  document.getElementById('pm-roll').textContent = state.user.roll_number || '—';
+  document.getElementById('pm-section').textContent = state.user.section_id ? sectionShort(state.user.section_id) : 'All';
 
   const scope =
     state.user.role === 'main_admin' || state.user.role === 'faculty'
@@ -582,17 +657,15 @@ function renderMaterials() {
     })
   );
 
-  appEl.querySelectorAll('[data-del-material]').forEach((btn) =>
-    btn.addEventListener('click', async () => {
-      try {
-        await api(`/api/materials/${btn.dataset.delMaterial}`, { method: 'DELETE' });
-        showToast('Material removed');
-        await refresh();
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    })
-  );
+  bindHoldToDelete('[data-del-material]', async (btn) => {
+    try {
+      await api(`/api/materials/${btn.dataset.delMaterial}`, { method: 'DELETE' });
+      showToast('Material removed');
+      await refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
 
   const form = document.getElementById('material-form');
   if (form) {
@@ -703,17 +776,15 @@ function renderAnnouncements() {
     </div>
   `;
 
-  appEl.querySelectorAll('[data-del-ann]').forEach((btn) =>
-    btn.addEventListener('click', async () => {
-      try {
-        await api(`/api/announcements/${btn.dataset.delAnn}`, { method: 'DELETE' });
-        showToast('Announcement removed');
-        await refresh();
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    })
-  );
+  bindHoldToDelete('[data-del-ann]', async (btn) => {
+    try {
+      await api(`/api/announcements/${btn.dataset.delAnn}`, { method: 'DELETE' });
+      showToast('Announcement removed');
+      await refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
 
   const form = document.getElementById('ann-form');
   if (form) {
@@ -943,17 +1014,15 @@ function renderAssignments() {
     </div>
   `;
 
-  appEl.querySelectorAll('[data-del-asg]').forEach((btn) =>
-    btn.addEventListener('click', async () => {
-      try {
-        await api(`/api/assignments/${btn.dataset.delAsg}`, { method: 'DELETE' });
-        showToast('Assignment removed');
-        await refresh();
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    })
-  );
+  bindHoldToDelete('[data-del-asg]', async (btn) => {
+    try {
+      await api(`/api/assignments/${btn.dataset.delAsg}`, { method: 'DELETE' });
+      showToast('Assignment removed');
+      await refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
 
   appEl.querySelectorAll('[data-asg-filter]').forEach((btn) =>
     btn.addEventListener('click', () => {
@@ -1170,18 +1239,15 @@ function renderTimetable() {
     })
   );
 
-  const delPdfBtn = document.getElementById('del-tt-pdf');
-  if (delPdfBtn) {
-    delPdfBtn.addEventListener('click', async () => {
-      try {
-        await api(`/api/timetable/pdf/${encodeURIComponent(state.timetable_section_id)}`, { method: 'DELETE' });
-        showToast('Timetable PDF removed');
-        await refresh();
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    });
-  }
+  bindHoldToDelete('#del-tt-pdf', async () => {
+    try {
+      await api(`/api/timetable/pdf/${encodeURIComponent(state.timetable_section_id)}`, { method: 'DELETE' });
+      showToast('Timetable PDF removed');
+      await refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
 
   const ttPdfForm = document.getElementById('tt-pdf-form');
   if (ttPdfForm) {
@@ -1495,29 +1561,25 @@ function renderPages() {
     </div>
   `;
 
-  appEl.querySelectorAll('[data-del-page]').forEach((btn) =>
-    btn.addEventListener('click', async () => {
-      try {
-        await api(`/api/cms/pages/${btn.dataset.delPage}`, { method: 'DELETE' });
-        showToast('Page removed');
-        await refresh();
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    })
-  );
+  bindHoldToDelete('[data-del-page]', async (btn) => {
+    try {
+      await api(`/api/cms/pages/${btn.dataset.delPage}`, { method: 'DELETE' });
+      showToast('Page removed');
+      await refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
 
-  appEl.querySelectorAll('[data-del-allow]').forEach((btn) =>
-    btn.addEventListener('click', async () => {
-      try {
-        await api(`/api/admin/allowlist/${encodeURIComponent(btn.dataset.delAllow)}`, { method: 'DELETE' });
-        showToast('Pre-approval revoked');
-        await refresh();
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    })
-  );
+  bindHoldToDelete('[data-del-allow]', async (btn) => {
+    try {
+      await api(`/api/admin/allowlist/${encodeURIComponent(btn.dataset.delAllow)}`, { method: 'DELETE' });
+      showToast('Pre-approval revoked');
+      await refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
 
   const allowForm = document.getElementById('allowlist-form');
   if (allowForm) {
