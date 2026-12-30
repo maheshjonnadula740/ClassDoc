@@ -138,10 +138,10 @@ function renderAuthGate(mode = 'login', banner = null) {
                 </div>
                 <button class="btn btn-primary" type="submit" style="margin-top:4px">Create account</button>
               </form>`
-            : `<form id="sb-login-form" class="form" style="padding:0">
+            : `<form id="sb-login-form" class="form" style="padding:0" method="post" action="/api/auth/login" autocomplete="on">
                 <div class="field">
                   <label for="sb-email">College email</label>
-                  <input id="sb-email" class="input" name="email" type="email" placeholder="rollnumber@vvitu.ac.in" autocomplete="email" required />
+                  <input id="sb-email" class="input" name="email" type="email" placeholder="rollnumber@vvitu.ac.in" autocomplete="username email" autocapitalize="none" spellcheck="false" required />
                 </div>
                 <div class="field">
                   <label for="sb-password">Password</label>
