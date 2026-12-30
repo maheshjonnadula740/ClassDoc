@@ -179,15 +179,13 @@ a:hover {
   gap: 12px;
 }
 
-.mobile-brand,
+.brand.mobile-brand,
 .mobile-nav {
   display: none;
 }
 
 .crumb {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--muted);
+  display: none;
 }
 
 .container {
