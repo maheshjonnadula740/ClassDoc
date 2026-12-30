@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "classhub",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-30",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "vars": {
+    "ALLOWED_EMAIL_DOMAIN": "vvitu.ac.in",
+    "DEMO_MODE": "false",
+    "DB_DRIVER": "tidb",
+    "SUPABASE_OAUTH_PROVIDERS": "google,github"
+  }
+}
