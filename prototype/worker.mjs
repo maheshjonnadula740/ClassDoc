@@ -322,7 +322,7 @@ export default {
         const asgRows = await tidbQuery(
           env,
           `SELECT a.id, a.subject_id, s.code AS subject_code, s.name AS subject_name, s.faculty_id AS subject_faculty_id,
-                  a.title, a.instructions, a.form_url, a.max_marks, a.due_at, a.created_by, a.created_at
+                  a.title, a.instructions, a.form_url, a.mode, a.max_marks, a.due_at, a.created_by, a.created_at
            FROM assignments a
            JOIN subjects s ON s.id = a.subject_id
            ORDER BY a.due_at ASC`
@@ -538,6 +538,7 @@ export default {
         const title = String(body.title || '').trim();
         const instructions = String(body.instructions || '').trim();
         const formUrl = String(body.form_url || '').trim() || null;
+        const mode = body.mode === 'offline' ? 'offline' : 'online';
         const maxMarks = Number(body.max_marks);
         const dueMysql = parseIsoMysql(body.due_at);
         const sectionIds = Array.isArray(body.section_ids) ? [...new Set(body.section_ids.filter(Boolean))] : [];
@@ -550,20 +551,34 @@ export default {
         if (!Number.isInteger(maxMarks) || maxMarks < 1 || maxMarks > 1000) {
           return json({ error: 'Max marks must be a whole number between 1 and 1000.' }, 400);
         }
-        const subRows = await tidbQuery(env, 'SELECT faculty_id FROM subjects WHERE id = ? LIMIT 1', [subjectId]);
+        const subRows = await tidbQuery(env, 'SELECT faculty_id, code, name FROM subjects WHERE id = ? LIMIT 1', [subjectId]);
         if (!can(user, 'assignment.create', { subjectFacultyId: subRows[0]?.faculty_id })) {
           return json({ error: 'Only assigned faculty (not Main Admin) can create assignments for this subject.' }, 403);
         }
         const id = `asg-${crypto.randomUUID().slice(0, 8)}`;
         await tidbQuery(
           env,
-          'INSERT INTO assignments (id, subject_id, title, instructions, form_url, max_marks, due_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-          [id, subjectId, title, instructions, formUrl, maxMarks, dueMysql, user.id]
+          'INSERT INTO assignments (id, subject_id, title, instructions, form_url, mode, max_marks, due_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [id, subjectId, title, instructions, formUrl, mode, maxMarks, dueMysql, user.id]
         );
         for (const sid of sectionIds) {
           await tidbQuery(env, 'INSERT IGNORE INTO assignment_targets (assignment_id, section_id) VALUES (?, ?)', [id, sid]);
         }
-        return json({ id }, 201);
+        // Auto-notify targeted sections when an offline assignment is posted
+        if (mode === 'offline') {
+          const annId = `ann-${crypto.randomUUID().slice(0, 8)}`;
+          const dueLabel = new Date(body.due_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+          const noticeTitle = `Offline Assignment (Active): ${title}`;
+          const noticeBody = `${subRows[0]?.code || ''} ${subRows[0]?.name || ''} — Due ${dueLabel} (${maxMarks} pts). Submit offline in class.\n${instructions}`;
+          await tidbQuery(env, 'INSERT INTO announcements (id, title, body, author_id) VALUES (?, ?, ?, ?)', [
+            annId, noticeTitle.slice(0, 200), noticeBody, user.id,
+          ]);
+          for (const sid of sectionIds) {
+            await tidbQuery(env, 'INSERT IGNORE INTO announcement_targets (announcement_id, section_id) VALUES (?, ?)', [annId, sid]);
+          }
+          await auditLog(env, user.email, 'assignment.offline_notify', id, noticeTitle);
+        }
+        return json({ id, mode, notified: mode === 'offline' }, 201);
       }
 
       const submitMatch = pathname.match(/^\/api\/assignments\/([^/]+)\/submit$/);
@@ -572,6 +587,10 @@ export default {
         const body = await req.json().catch(() => ({}));
         const answerText = String(body.answer_text || '').trim();
         if (!answerText) return json({ error: 'Answer cannot be empty.' }, 400);
+        const asgMeta = await tidbQuery(env, 'SELECT mode FROM assignments WHERE id = ? LIMIT 1', [assignmentId]);
+        if (asgMeta[0]?.mode === 'offline') {
+          return json({ error: 'This is an offline assignment — please submit it in class.' }, 400);
+        }
         const target = await tidbQuery(
           env,
           'SELECT 1 AS ok FROM assignment_targets WHERE assignment_id = ? AND section_id = ? LIMIT 1',

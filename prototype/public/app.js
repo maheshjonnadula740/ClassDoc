@@ -707,9 +707,18 @@ function renderAssignments() {
                 <label for="asg-instructions">Instructions</label>
                 <textarea id="asg-instructions" class="textarea" name="instructions" placeholder="Describe what students should submit..." required></textarea>
               </div>
-              <div class="field">
-                <label for="asg-form-url">Google Form link (optional)</label>
-                <input id="asg-form-url" class="input" name="form_url" type="url" placeholder="https://docs.google.com/forms/... or https://forms.gle/..." />
+              <div class="form-row">
+                <div class="field">
+                  <label for="asg-mode">Submission mode</label>
+                  <select id="asg-mode" class="select" name="mode">
+                    <option value="online">Online (submit on ClassHub)</option>
+                    <option value="offline">Offline (notify members + active status)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="asg-form-url">Google Form link (optional)</label>
+                  <input id="asg-form-url" class="input" name="form_url" type="url" placeholder="https://docs.google.com/forms/..." />
+                </div>
               </div>
               <div class="field">
                 <label>Target sections</label>
@@ -754,6 +763,11 @@ function renderAssignments() {
               <div class="item-top">
                 <h3 class="item-title">${esc(a.title)}</h3>
                 <div class="tags">
+                  ${
+                    a.mode === 'offline'
+                      ? `<span class="tag tag-ok">Active · Offline</span>`
+                      : `<span class="tag">Online</span>`
+                  }
                   <span class="tag">${a.max_marks} pts</span>
                   <span class="tag">${esc(a.subject_code)}</span>
                 </div>
@@ -768,28 +782,36 @@ function renderAssignments() {
 
               ${
                 isStudentLike
-                  ? `<div class="submission-box">
-                      ${
-                        a.my_submission
-                          ? `<div class="item-top">
-                              <strong style="font-size:12.5px">Your submission</strong>
-                              ${
-                                a.my_submission.marks !== null
-                                  ? `<span class="tag tag-ok">Graded: ${a.my_submission.marks} / ${a.max_marks}</span>`
-                                  : `<span class="tag tag-warn">Pending review</span>`
-                              }
-                            </div>
-                            <p class="item-body">${esc(a.my_submission.answer_text)}</p>
-                            ${a.my_submission.feedback ? `<div class="item-meta">Feedback: ${esc(a.my_submission.feedback)}</div>` : ''}`
-                          : `<form class="submit-form" data-asg-id="${esc(a.id)}">
-                              <div class="field">
-                                <label>Write your response</label>
-                                <textarea class="textarea" name="answer_text" placeholder="Type your answer here..." required></textarea>
+                  ? a.mode === 'offline'
+                    ? `<div class="submission-box">
+                        <div class="item-top">
+                          <strong style="font-size:12.5px">Offline assignment</strong>
+                          <span class="tag tag-ok">Active</span>
+                        </div>
+                        <div class="item-meta" style="margin-top:4px">No online upload required — submit directly in class by ${fmtDate(a.due_at)}.</div>
+                      </div>`
+                    : `<div class="submission-box">
+                        ${
+                          a.my_submission
+                            ? `<div class="item-top">
+                                <strong style="font-size:12.5px">Your submission</strong>
+                                ${
+                                  a.my_submission.marks !== null
+                                    ? `<span class="tag tag-ok">Graded: ${a.my_submission.marks} / ${a.max_marks}</span>`
+                                    : `<span class="tag tag-warn">Pending review</span>`
+                                }
                               </div>
-                              <div style="margin-top:8px"><button class="btn btn-primary" type="submit">Submit response</button></div>
-                            </form>`
-                      }
-                    </div>`
+                              <p class="item-body">${esc(a.my_submission.answer_text)}</p>
+                              ${a.my_submission.feedback ? `<div class="item-meta">Feedback: ${esc(a.my_submission.feedback)}</div>` : ''}`
+                            : `<form class="submit-form" data-asg-id="${esc(a.id)}">
+                                <div class="field">
+                                  <label>Write your response</label>
+                                  <textarea class="textarea" name="answer_text" placeholder="Type your answer here..." required></textarea>
+                                </div>
+                                <div style="margin-top:8px"><button class="btn btn-primary" type="submit">Submit response</button></div>
+                              </form>`
+                        }
+                      </div>`
                   : ''
               }
 
@@ -863,6 +885,7 @@ function renderAssignments() {
             subject_id: fd.get('subject_id'),
             title: fd.get('title'),
             instructions: fd.get('instructions'),
+            mode: fd.get('mode') || 'online',
             form_url: fd.get('form_url') || '',
             max_marks: Number(fd.get('max_marks')),
             due_at: fd.get('due_at'),
