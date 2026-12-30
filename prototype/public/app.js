@@ -1111,17 +1111,21 @@ function renderPages() {
     </div>
 
     ${
-      state.user.role === 'main_admin'
+      (state.user.rank || 0) >= 30
         ? `<details class="composer">
             <summary>System &amp; admin tools</summary>
             <div style="padding:16px">
-              <div class="stack-grid" style="margin-bottom:20px">
-                <div class="stack-card"><div class="stack-label">Auth / OAuth</div><div class="stack-value">${esc(st.auth === 'supabase' ? 'supabase' : 'local')}</div></div>
-                <div class="stack-card"><div class="stack-label">Database</div><div class="stack-value">${esc(st.db || 'tidb')}</div></div>
-                <div class="stack-card"><div class="stack-label">Storage</div><div class="stack-value">${esc(st.storage || 'supabase-storage')}</div></div>
-                <div class="stack-card"><div class="stack-label">CDN / CDS</div><div class="stack-value">${esc(st.cdn || 'supabase-cdn')}</div></div>
-                <div class="stack-card"><div class="stack-label">CMS</div><div class="stack-value">${esc(st.cms || 'tidb-pages')}</div></div>
-              </div>
+              ${
+                state.user.role === 'main_admin'
+                  ? `<div class="stack-grid" style="margin-bottom:20px">
+                      <div class="stack-card"><div class="stack-label">Auth / OAuth</div><div class="stack-value">${esc(st.auth === 'supabase' ? 'supabase' : 'local')}</div></div>
+                      <div class="stack-card"><div class="stack-label">Database</div><div class="stack-value">${esc(st.db || 'tidb')}</div></div>
+                      <div class="stack-card"><div class="stack-label">Storage</div><div class="stack-value">${esc(st.storage || 'supabase-storage')}</div></div>
+                      <div class="stack-card"><div class="stack-label">CDN / CDS</div><div class="stack-value">${esc(st.cdn || 'supabase-cdn')}</div></div>
+                      <div class="stack-card"><div class="stack-label">CMS</div><div class="stack-value">${esc(st.cms || 'tidb-pages')}</div></div>
+                    </div>`
+                  : ''
+              }
 
               <h2 class="section-heading">Rank Hierarchy &amp; Permissions</h2>
               <div class="table-wrap" style="margin-bottom:20px">
@@ -1150,33 +1154,37 @@ function renderPages() {
                 </table>
               </div>
 
-              <h2 class="section-heading">Add Subject</h2>
-              <form class="form" id="subject-form" style="padding:0;margin-bottom:24px">
-                <div class="form-row">
-                  <div class="field">
-                    <label for="sub-code">Subject code</label>
-                    <input id="sub-code" class="input" name="code" placeholder="e.g. AI301" required />
-                  </div>
-                  <div class="field">
-                    <label for="sub-name">Subject name</label>
-                    <input id="sub-name" class="input" name="name" placeholder="e.g. Machine Learning" required />
-                  </div>
-                </div>
-                <div class="field">
-                  <label for="sub-faculty">Assigned faculty / owner</label>
-                  <select id="sub-faculty" class="select" name="faculty_id">
-                    ${state.users.map((u) => `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.email)})</option>`).join('')}
-                  </select>
-                </div>
-                <div><button class="btn btn-primary" type="submit">Add subject</button></div>
-              </form>
+              ${
+                state.user.role === 'main_admin'
+                  ? `<h2 class="section-heading">Add Subject</h2>
+                    <form class="form" id="subject-form" style="padding:0;margin-bottom:24px">
+                      <div class="form-row">
+                        <div class="field">
+                          <label for="sub-code">Subject code</label>
+                          <input id="sub-code" class="input" name="code" placeholder="e.g. AI301" required />
+                        </div>
+                        <div class="field">
+                          <label for="sub-name">Subject name</label>
+                          <input id="sub-name" class="input" name="name" placeholder="e.g. Machine Learning" required />
+                        </div>
+                      </div>
+                      <div class="field">
+                        <label for="sub-faculty">Assigned faculty / owner</label>
+                        <select id="sub-faculty" class="select" name="faculty_id">
+                          ${state.users.map((u) => `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.email)})</option>`).join('')}
+                        </select>
+                      </div>
+                      <div><button class="btn btn-primary" type="submit">Add subject</button></div>
+                    </form>`
+                  : ''
+              }
 
               <h2 class="section-heading">Pre-Approve Position (CR / Faculty / HOD / Principal)</h2>
-              <form class="form" id="allowlist-form" style="padding:0">
+              <form class="form" id="allowlist-form" style="padding:0;margin-bottom:18px">
                 <div class="form-row">
                   <div class="field">
                     <label for="al-email">College email (@vvitu.ac.in)</label>
-                    <input id="al-email" class="input" name="email" type="email" placeholder="hod.aiml@vvitu.ac.in" required />
+                    <input id="al-email" class="input" name="email" type="email" placeholder="faculty@vvitu.ac.in" required />
                   </div>
                   <div class="field">
                     <label for="al-role">Position</label>
@@ -1197,6 +1205,39 @@ function renderPages() {
                 </div>
                 <div><button class="btn btn-primary" type="submit">Approve position</button></div>
               </form>
+
+              <h2 class="section-heading">Authorized Allowlist (${(state.allowlist || []).length})</h2>
+              <div class="table-wrap">
+                ${
+                  state.allowlist?.length
+                    ? `<table class="tt">
+                        <thead>
+                          <tr>
+                            <th>Email</th>
+                            <th>Role</th>
+                            <th>Section</th>
+                            <th>Status</th>
+                            <th></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          ${state.allowlist
+                            .map(
+                              (a) => `
+                            <tr>
+                              <td>${esc(a.email)}</td>
+                              <td><strong>${esc(ROLE_LABELS[a.role] || a.role)}</strong></td>
+                              <td class="mono">${a.section_id ? sectionShort(a.section_id) : 'All'}</td>
+                              <td>${a.claimed_at ? '<span class="tag tag-ok">Claimed</span>' : '<span class="tag tag-warn">Pending</span>'}</td>
+                              <td><button type="button" class="btn-ghost-danger" data-del-allow="${esc(a.email)}">Revoke</button></td>
+                            </tr>`
+                            )
+                            .join('')}
+                        </tbody>
+                      </table>`
+                    : `<div class="empty" style="padding:18px">No pre-approved positions yet.</div>`
+                }
+              </div>
             </div>
           </details>`
         : ''
@@ -1264,6 +1305,18 @@ function renderPages() {
       try {
         await api(`/api/cms/pages/${btn.dataset.delPage}`, { method: 'DELETE' });
         showToast('Page removed');
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    })
+  );
+
+  appEl.querySelectorAll('[data-del-allow]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      try {
+        await api(`/api/admin/allowlist/${encodeURIComponent(btn.dataset.delAllow)}`, { method: 'DELETE' });
+        showToast('Pre-approval revoked');
         await refresh();
       } catch (err) {
         showToast(err.message, true);

@@ -348,6 +348,10 @@ export default {
           ? await tidbQuery(env, 'SELECT section_id, title, pdf_url, updated_at FROM timetable_pdfs WHERE section_id = ? LIMIT 1', [timetableSectionId])
           : [];
 
+        const allowlist = hasMinRank(user, 'faculty')
+          ? await tidbQuery(env, 'SELECT email, role, section_id, approved_by, created_at, claimed_at FROM role_allowlist ORDER BY created_at DESC')
+          : [];
+
         return json({
           user,
           permissions: {
@@ -356,10 +360,12 @@ export default {
             can_publish_material: hasMinRank(user, 'faculty'),
             can_create_assignment: user.role === 'faculty',
             can_edit_cms: can(user, 'cms.edit'),
+            can_manage_allowlist: hasMinRank(user, 'faculty'),
             is_global_scope: hasMinRank(user, 'faculty'),
           },
           role_meta: ROLE_META,
           users: hasMinRank(user, 'faculty') ? await tidbQuery(env, 'SELECT id, name, email, role, section_id, roll_number FROM users ORDER BY role, name') : [user],
+          allowlist,
           sections,
           subjects,
           allowed_sections: allowed,
