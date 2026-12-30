@@ -9,6 +9,8 @@ export const ROLE_RANKS = {
   student: 10,
   cr_admin: 20,
   faculty: 30,
+  hod: 35,
+  principal: 38,
   main_admin: 40,
 };
 
@@ -32,14 +34,28 @@ export const ROLE_META = [
     rank: 30,
     label: 'Faculty',
     scope: 'All sections (owned subjects)',
-    capabilities: 'Publish materials · Create & grade own-subject assignments · Manage CMS',
+    capabilities: 'Publish materials · Create & grade own-subject assignments · Promote CRs',
+  },
+  {
+    role: 'hod',
+    rank: 35,
+    label: 'HOD',
+    scope: 'Department (all sections)',
+    capabilities: 'Faculty oversight · Approve Faculty & CR positions · Department notices',
+  },
+  {
+    role: 'principal',
+    rank: 38,
+    label: 'Principal',
+    scope: 'Institution-wide',
+    capabilities: 'Institutional oversight · Approve HOD, Faculty & CR positions',
   },
   {
     role: 'main_admin',
     rank: 40,
     label: 'Main Admin',
     scope: 'Global (all sections & ranks)',
-    capabilities: 'Full control over notices, materials, assignments, grading, CMS & R2',
+    capabilities: 'Full control over notices, materials, assignments, grading, CMS & roles',
   },
 ];
 

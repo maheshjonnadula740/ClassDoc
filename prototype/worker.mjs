@@ -12,12 +12,14 @@
  *  - DATABASE_URL  (mysql://user:pass@host:4000/classhub)
  */
 
-const ROLE_RANKS = { student: 10, cr_admin: 20, faculty: 30, main_admin: 40 };
+const ROLE_RANKS = { student: 10, cr_admin: 20, faculty: 30, hod: 35, principal: 38, main_admin: 40 };
 const ROLE_META = [
   { role: 'student', rank: 10, label: 'Student', scope: 'Own section', capabilities: 'Read materials, notices, timetable & CMS · Submit assignments' },
   { role: 'cr_admin', rank: 20, label: 'CR Admin', scope: 'Own section', capabilities: 'Student access + Post own-section notices · Draft/publish CMS pages' },
-  { role: 'faculty', rank: 30, label: 'Faculty', scope: 'All sections (owned subjects)', capabilities: 'Publish materials · Create & grade own-subject assignments · Manage CMS' },
-  { role: 'main_admin', rank: 40, label: 'Main Admin', scope: 'Global (all sections & ranks)', capabilities: 'Full control over notices, materials, assignments, grading, CMS' },
+  { role: 'faculty', rank: 30, label: 'Faculty', scope: 'All sections (owned subjects)', capabilities: 'Publish materials · Create & grade own-subject assignments · Promote CRs' },
+  { role: 'hod', rank: 35, label: 'HOD', scope: 'Department (all sections)', capabilities: 'Faculty oversight · Approve Faculty & CR positions · Department notices' },
+  { role: 'principal', rank: 38, label: 'Principal', scope: 'Institution-wide', capabilities: 'Institutional oversight · Approve HOD, Faculty & CR positions' },
+  { role: 'main_admin', rank: 40, label: 'Main Admin', scope: 'Global (all sections & ranks)', capabilities: 'Full control over notices, materials, assignments, grading, CMS & roles' },
 ];
 
 const rankOf = (roleOrUser) => ROLE_RANKS[typeof roleOrUser === 'string' ? roleOrUser : roleOrUser?.role] ?? 0;
@@ -115,8 +117,14 @@ async function resolveUser(req, env) {
     const secRows = await tidbQuery(env, 'SELECT id FROM sections WHERE slug = ? LIMIT 1', [secSlug]);
     sectionId = secRows[0]?.id || null;
   }
-  await tidbQuery(env, 'INSERT INTO users (id, name, email, role, section_id, roll_number) VALUES (?, ?, ?, ?, ?, ?)', [authUser.id, name, email, 'student', sectionId, roll]);
-  return { id: authUser.id, name, email, role: 'student', section_id: sectionId, roll_number: roll, rank: 10 };
+  const allowRows = await tidbQuery(env, 'SELECT role, section_id FROM role_allowlist WHERE email = ? LIMIT 1', [email]);
+  const assignedRole = allowRows[0]?.role || 'student';
+  const assignedSectionId = allowRows[0]?.section_id || sectionId;
+  await tidbQuery(env, 'INSERT INTO users (id, name, email, role, section_id, roll_number) VALUES (?, ?, ?, ?, ?, ?)', [authUser.id, name, email, assignedRole, assignedSectionId, roll]);
+  if (allowRows.length > 0) {
+    await tidbQuery(env, 'UPDATE role_allowlist SET claimed_at = CURRENT_TIMESTAMP WHERE email = ?', [email]);
+  }
+  return { id: authUser.id, name, email, role: assignedRole, section_id: assignedSectionId, roll_number: roll, rank: rankOf(assignedRole) };
 }
 
 function can(user, action, resource = {}) {
@@ -335,6 +343,57 @@ export default {
           [id, sectionId, subjectId, day, startTime, endTime, room]
         );
         return json({ id }, 201);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/admin/allowlist') {
+        if (!hasMinRank(user, 'faculty')) return json({ error: 'Forbidden' }, 403);
+        const rows = await tidbQuery(
+          env,
+          'SELECT email, role, section_id, approved_by, created_at, claimed_at FROM role_allowlist ORDER BY created_at DESC'
+        );
+        return json({ allowlist: rows });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/admin/allowlist') {
+        if (!hasMinRank(user, 'faculty')) return json({ error: 'Forbidden' }, 403);
+        const body = await req.json().catch(() => ({}));
+        const email = String(body.email || '').trim().toLowerCase();
+        const targetRole = String(body.role || '').trim();
+        const sectionId = body.section_id ? String(body.section_id).trim() : null;
+        if (!isAllowedEmail(email, domain)) return json({ error: `Email must end with @${domain}.` }, 400);
+        if (!ROLE_RANKS[targetRole]) return json({ error: 'Invalid role.' }, 400);
+        if (rankOf(user) <= rankOf(targetRole)) {
+          return json({ error: 'You can only pre-approve or promote roles strictly below your own rank.' }, 403);
+        }
+        await tidbQuery(
+          env,
+          `INSERT INTO role_allowlist (email, role, section_id, approved_by)
+           VALUES (?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE role = VALUES(role), section_id = VALUES(section_id), approved_by = VALUES(approved_by)`,
+          [email, targetRole, sectionId, user.email]
+        );
+        // Immediately elevate existing registered user if present
+        const existing = await tidbQuery(env, 'SELECT id FROM users WHERE lower(email) = ? LIMIT 1', [email]);
+        if (existing.length > 0) {
+          await tidbQuery(env, 'UPDATE users SET role = ?, section_id = COALESCE(?, section_id) WHERE id = ?', [
+            targetRole,
+            sectionId,
+            existing[0].id,
+          ]);
+          await tidbQuery(env, 'UPDATE role_allowlist SET claimed_at = CURRENT_TIMESTAMP WHERE email = ?', [email]);
+        }
+        return json({ ok: true, email, role: targetRole, immediate: existing.length > 0 }, 201);
+      }
+
+      const allowDel = pathname.match(/^\/api\/admin\/allowlist\/([^/]+)$/);
+      if (req.method === 'DELETE' && allowDel) {
+        if (!hasMinRank(user, 'faculty')) return json({ error: 'Forbidden' }, 403);
+        const targetEmail = decodeURIComponent(allowDel[1]).toLowerCase();
+        const rows = await tidbQuery(env, 'SELECT role FROM role_allowlist WHERE email = ? LIMIT 1', [targetEmail]);
+        if (rows.length === 0) return json({ error: 'Not found' }, 404);
+        if (rankOf(user) <= rankOf(rows[0].role)) return json({ error: 'Forbidden' }, 403);
+        await tidbQuery(env, 'DELETE FROM role_allowlist WHERE email = ?', [targetEmail]);
+        return json({ ok: true });
       }
 
       return json({ error: 'Not found' }, 404);

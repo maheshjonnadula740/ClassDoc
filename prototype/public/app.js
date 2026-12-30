@@ -7,6 +7,8 @@ const ROLE_LABELS = {
   student: 'Student',
   cr_admin: 'CR Admin',
   faculty: 'Faculty',
+  hod: 'HOD',
+  principal: 'Principal',
   main_admin: 'Main Admin',
 };
 
@@ -1008,7 +1010,7 @@ function renderPages() {
               </div>
 
               <h2 class="section-heading">Add Subject</h2>
-              <form class="form" id="subject-form" style="padding:0">
+              <form class="form" id="subject-form" style="padding:0;margin-bottom:24px">
                 <div class="form-row">
                   <div class="field">
                     <label for="sub-code">Subject code</label>
@@ -1026,6 +1028,33 @@ function renderPages() {
                   </select>
                 </div>
                 <div><button class="btn btn-primary" type="submit">Add subject</button></div>
+              </form>
+
+              <h2 class="section-heading">Pre-Approve Position (CR / Faculty / HOD / Principal)</h2>
+              <form class="form" id="allowlist-form" style="padding:0">
+                <div class="form-row">
+                  <div class="field">
+                    <label for="al-email">College email (@vvitu.ac.in)</label>
+                    <input id="al-email" class="input" name="email" type="email" placeholder="hod.aiml@vvitu.ac.in" required />
+                  </div>
+                  <div class="field">
+                    <label for="al-role">Position</label>
+                    <select id="al-role" class="select" name="role" required>
+                      ${(state.role_meta || [])
+                        .filter((r) => r.rank < (state.user.rank || 0))
+                        .map((r) => `<option value="${esc(r.role)}">${esc(r.label)} (Rank ${r.rank})</option>`)
+                        .join('')}
+                    </select>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="al-section">Section (optional for HOD/Principal/Faculty)</label>
+                  <select id="al-section" class="select" name="section_id">
+                    <option value="">All sections / none</option>
+                    ${state.sections.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}
+                  </select>
+                </div>
+                <div><button class="btn btn-primary" type="submit">Approve position</button></div>
               </form>
             </div>
           </details>`
@@ -1100,6 +1129,28 @@ function renderPages() {
       }
     })
   );
+
+  const allowForm = document.getElementById('allowlist-form');
+  if (allowForm) {
+    allowForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(allowForm);
+      try {
+        const res = await api('/api/admin/allowlist', {
+          method: 'POST',
+          body: JSON.stringify({
+            email: fd.get('email'),
+            role: fd.get('role'),
+            section_id: fd.get('section_id') || null,
+          }),
+        });
+        showToast(res.immediate ? 'User promoted immediately' : 'Position pre-approved for signup');
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
 
   const subjectForm = document.getElementById('subject-form');
   if (subjectForm) {
