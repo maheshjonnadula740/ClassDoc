@@ -127,6 +127,20 @@ async function resolveUser(req, env) {
   return { id: authUser.id, name, email, role: assignedRole, section_id: assignedSectionId, roll_number: roll, rank: rankOf(assignedRole) };
 }
 
+function isSafeHttpUrl(raw) {
+  try {
+    const u = new URL(String(raw || ''));
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function parseIsoMysql(raw) {
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 19).replace('T', ' ');
+}
+
 function can(user, action, resource = {}) {
   if (!user) return false;
   if (user.role === 'main_admin') return true;
@@ -135,6 +149,12 @@ function can(user, action, resource = {}) {
     return ids.length > 0 && (hasMinRank(user, 'faculty') || (user.role === 'cr_admin' && ids.every((id) => id === user.section_id)));
   }
   if (action === 'announcement.delete') return resource.authorId === user.id;
+  if (action === 'material.manage' || action === 'assignment.create' || action === 'assignment.grade') {
+    return hasMinRank(user, 'faculty') && resource.subjectFacultyId === user.id;
+  }
+  if (action === 'assignment.submit') {
+    return (user.role === 'student' || user.role === 'cr_admin') && Boolean(resource.isTargeted);
+  }
   if (action === 'cms.edit') return hasMinRank(user, 'cr_admin');
   return false;
 }
@@ -230,6 +250,72 @@ export default {
           }
         }
         const subjects = await tidbQuery(env, 'SELECT s.id, s.code, s.name, s.faculty_id, u.name AS faculty_name FROM subjects s JOIN users u ON u.id = s.faculty_id ORDER BY s.code');
+
+        // Materials (scoped to allowed sections)
+        const matRows = await tidbQuery(
+          env,
+          `SELECT m.id, m.subject_id, s.code AS subject_code, s.name AS subject_name, s.faculty_id AS subject_faculty_id,
+                  m.title, m.kind, m.url, m.uploaded_by, u.name AS uploaded_by_name, m.created_at
+           FROM materials m
+           JOIN subjects s ON s.id = m.subject_id
+           JOIN users u ON u.id = m.uploaded_by
+           ORDER BY m.created_at DESC`
+        );
+        const materials = [];
+        for (const m of matRows) {
+          const ts = await tidbQuery(env, 'SELECT section_id FROM material_targets WHERE material_id = ?', [m.id]);
+          const sectionIds = ts.map((r) => r.section_id);
+          if (hasMinRank(user, 'faculty') || sectionIds.some((id) => allowed.includes(id))) {
+            materials.push({ ...m, section_ids: sectionIds, can_delete: can(user, 'material.manage', { subjectFacultyId: m.subject_faculty_id }) });
+          }
+        }
+
+        // Assignments + student submission + faculty grading list
+        const asgRows = await tidbQuery(
+          env,
+          `SELECT a.id, a.subject_id, s.code AS subject_code, s.name AS subject_name, s.faculty_id AS subject_faculty_id,
+                  a.title, a.instructions, a.max_marks, a.due_at, a.created_by, a.created_at
+           FROM assignments a
+           JOIN subjects s ON s.id = a.subject_id
+           ORDER BY a.due_at ASC`
+        );
+        const assignments = [];
+        for (const a of asgRows) {
+          const ts = await tidbQuery(env, 'SELECT section_id FROM assignment_targets WHERE assignment_id = ?', [a.id]);
+          const sectionIds = ts.map((r) => r.section_id);
+          if (!hasMinRank(user, 'faculty') && !sectionIds.some((id) => allowed.includes(id))) continue;
+          const canGrade = can(user, 'assignment.grade', { subjectFacultyId: a.subject_faculty_id });
+          let mySubmission = null;
+          if (user.role === 'student' || user.role === 'cr_admin') {
+            const mine = await tidbQuery(
+              env,
+              'SELECT id, answer_text, marks, feedback, submitted_at, graded_at FROM submissions WHERE assignment_id = ? AND student_id = ? LIMIT 1',
+              [a.id, user.id]
+            );
+            mySubmission = mine[0] || null;
+          }
+          const submissions = canGrade
+            ? await tidbQuery(
+                env,
+                `SELECT sub.id, sub.student_id, u.name AS student_name, u.roll_number, u.section_id,
+                        sub.answer_text, sub.marks, sub.feedback, sub.submitted_at, sub.graded_at
+                 FROM submissions sub
+                 JOIN users u ON u.id = sub.student_id
+                 WHERE sub.assignment_id = ?
+                 ORDER BY sub.submitted_at DESC`,
+                [a.id]
+              )
+            : [];
+          assignments.push({
+            ...a,
+            max_marks: Number(a.max_marks),
+            section_ids: sectionIds,
+            can_grade: canGrade,
+            my_submission: mySubmission ? { ...mySubmission, marks: mySubmission.marks === null ? null : Number(mySubmission.marks) } : null,
+            submissions: submissions.map((s) => ({ ...s, marks: s.marks === null ? null : Number(s.marks) })),
+          });
+        }
+
         const cmsPages = await tidbQuery(
           env,
           canSeeDrafts
@@ -258,8 +344,8 @@ export default {
           subjects,
           allowed_sections: allowed,
           announcements: enrichedAnn,
-          materials: [],
-          assignments: [],
+          materials,
+          assignments,
           timetable,
           timetable_section_id: timetableSectionId,
           cms_pages: cmsPages.map((p) => ({ ...p, can_edit: hasMinRank(user, 'faculty') || p.author_id === user.id })),
@@ -343,6 +429,145 @@ export default {
           [id, sectionId, subjectId, day, startTime, endTime, room]
         );
         return json({ id }, 201);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/materials') {
+        const body = await req.json().catch(() => ({}));
+        const subjectId = String(body.subject_id || '').trim();
+        const title = String(body.title || '').trim();
+        const kind = String(body.kind || 'notes').trim();
+        const link = String(body.url || '').trim();
+        const sectionIds = Array.isArray(body.section_ids) ? [...new Set(body.section_ids.filter(Boolean))] : [];
+        if (!subjectId || !title || !link || sectionIds.length === 0 || !['notes', 'slides', 'pdf', 'link'].includes(kind)) {
+          return json({ error: 'All material fields and at least one section are required.' }, 400);
+        }
+        if (!isSafeHttpUrl(link)) return json({ error: 'Material URL must start with http:// or https://.' }, 400);
+        const subRows = await tidbQuery(env, 'SELECT faculty_id FROM subjects WHERE id = ? LIMIT 1', [subjectId]);
+        if (!can(user, 'material.manage', { subjectFacultyId: subRows[0]?.faculty_id })) {
+          return json({ error: 'Only assigned faculty or Main Admin can publish materials for this subject.' }, 403);
+        }
+        const id = `mat-${crypto.randomUUID().slice(0, 8)}`;
+        await tidbQuery(env, 'INSERT INTO materials (id, subject_id, title, kind, url, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)', [
+          id, subjectId, title, kind, link, user.id,
+        ]);
+        for (const sid of sectionIds) {
+          await tidbQuery(env, 'INSERT IGNORE INTO material_targets (material_id, section_id) VALUES (?, ?)', [id, sid]);
+        }
+        return json({ id }, 201);
+      }
+
+      const matDel = pathname.match(/^\/api\/materials\/([^/]+)$/);
+      if (req.method === 'DELETE' && matDel) {
+        const rows = await tidbQuery(
+          env,
+          'SELECT m.id, s.faculty_id FROM materials m JOIN subjects s ON s.id = m.subject_id WHERE m.id = ? LIMIT 1',
+          [matDel[1]]
+        );
+        if (rows.length === 0) return json({ error: 'Not found' }, 404);
+        if (!can(user, 'material.manage', { subjectFacultyId: rows[0].faculty_id })) return json({ error: 'Forbidden' }, 403);
+        await tidbQuery(env, 'DELETE FROM materials WHERE id = ?', [matDel[1]]);
+        return json({ ok: true });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/assignments') {
+        const body = await req.json().catch(() => ({}));
+        const subjectId = String(body.subject_id || '').trim();
+        const title = String(body.title || '').trim();
+        const instructions = String(body.instructions || '').trim();
+        const maxMarks = Number(body.max_marks);
+        const dueMysql = parseIsoMysql(body.due_at);
+        const sectionIds = Array.isArray(body.section_ids) ? [...new Set(body.section_ids.filter(Boolean))] : [];
+        if (!subjectId || !title || !instructions || !dueMysql || sectionIds.length === 0) {
+          return json({ error: 'All assignment fields, a valid due date, and at least one section are required.' }, 400);
+        }
+        if (!Number.isInteger(maxMarks) || maxMarks < 1 || maxMarks > 1000) {
+          return json({ error: 'Max marks must be a whole number between 1 and 1000.' }, 400);
+        }
+        const subRows = await tidbQuery(env, 'SELECT faculty_id FROM subjects WHERE id = ? LIMIT 1', [subjectId]);
+        if (!can(user, 'assignment.create', { subjectFacultyId: subRows[0]?.faculty_id })) {
+          return json({ error: 'Only assigned faculty or Main Admin can create assignments for this subject.' }, 403);
+        }
+        const id = `asg-${crypto.randomUUID().slice(0, 8)}`;
+        await tidbQuery(
+          env,
+          'INSERT INTO assignments (id, subject_id, title, instructions, max_marks, due_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [id, subjectId, title, instructions, maxMarks, dueMysql, user.id]
+        );
+        for (const sid of sectionIds) {
+          await tidbQuery(env, 'INSERT IGNORE INTO assignment_targets (assignment_id, section_id) VALUES (?, ?)', [id, sid]);
+        }
+        return json({ id }, 201);
+      }
+
+      const submitMatch = pathname.match(/^\/api\/assignments\/([^/]+)\/submit$/);
+      if (req.method === 'POST' && submitMatch) {
+        const assignmentId = submitMatch[1];
+        const body = await req.json().catch(() => ({}));
+        const answerText = String(body.answer_text || '').trim();
+        if (!answerText) return json({ error: 'Answer cannot be empty.' }, 400);
+        const target = await tidbQuery(
+          env,
+          'SELECT 1 AS ok FROM assignment_targets WHERE assignment_id = ? AND section_id = ? LIMIT 1',
+          [assignmentId, user.section_id]
+        );
+        if (!can(user, 'assignment.submit', { isTargeted: target.length > 0 })) {
+          return json({ error: 'Only students in targeted sections can submit this assignment.' }, 403);
+        }
+        const existing = await tidbQuery(
+          env,
+          'SELECT id FROM submissions WHERE assignment_id = ? AND student_id = ? LIMIT 1',
+          [assignmentId, user.id]
+        );
+        if (existing.length > 0) {
+          await tidbQuery(env, 'UPDATE submissions SET answer_text = ?, submitted_at = CURRENT_TIMESTAMP WHERE id = ?', [
+            answerText, existing[0].id,
+          ]);
+          return json({ id: existing[0].id, updated: true });
+        }
+        const id = `subm-${crypto.randomUUID().slice(0, 8)}`;
+        await tidbQuery(env, 'INSERT INTO submissions (id, assignment_id, student_id, answer_text) VALUES (?, ?, ?, ?)', [
+          id, assignmentId, user.id, answerText,
+        ]);
+        return json({ id }, 201);
+      }
+
+      const gradeMatch = pathname.match(/^\/api\/submissions\/([^/]+)\/grade$/);
+      if (req.method === 'POST' && gradeMatch) {
+        const rows = await tidbQuery(
+          env,
+          `SELECT sub.id, a.max_marks, s.faculty_id
+           FROM submissions sub
+           JOIN assignments a ON a.id = sub.assignment_id
+           JOIN subjects s ON s.id = a.subject_id
+           WHERE sub.id = ? LIMIT 1`,
+          [gradeMatch[1]]
+        );
+        if (rows.length === 0) return json({ error: 'Submission not found' }, 404);
+        if (!can(user, 'assignment.grade', { subjectFacultyId: rows[0].faculty_id })) return json({ error: 'Forbidden' }, 403);
+        const body = await req.json().catch(() => ({}));
+        const marks = Number(body.marks);
+        const maxMarks = Number(rows[0].max_marks);
+        if (!Number.isInteger(marks) || marks < 0 || marks > maxMarks) {
+          return json({ error: `Marks must be a whole number between 0 and ${maxMarks}.` }, 400);
+        }
+        await tidbQuery(env, 'UPDATE submissions SET marks = ?, feedback = ?, graded_at = CURRENT_TIMESTAMP WHERE id = ?', [
+          marks, String(body.feedback || '').trim(), gradeMatch[1],
+        ]);
+        return json({ ok: true });
+      }
+
+      const subDel = pathname.match(/^\/api\/subjects\/([^/]+)$/);
+      if (req.method === 'DELETE' && subDel) {
+        if (!hasMinRank(user, 'main_admin')) return json({ error: 'Forbidden' }, 403);
+        await tidbQuery(env, 'DELETE FROM subjects WHERE id = ?', [subDel[1]]);
+        return json({ ok: true });
+      }
+
+      const ttDel = pathname.match(/^\/api\/timetable\/([^/]+)$/);
+      if (req.method === 'DELETE' && ttDel) {
+        if (!hasMinRank(user, 'faculty')) return json({ error: 'Forbidden' }, 403);
+        await tidbQuery(env, 'DELETE FROM timetable_entries WHERE id = ?', [ttDel[1]]);
+        return json({ ok: true });
       }
 
       if (req.method === 'GET' && pathname === '/api/admin/allowlist') {
