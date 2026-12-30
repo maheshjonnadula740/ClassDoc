@@ -30,6 +30,7 @@ backups/
 
 # Prototype local DB
 prototype/*.sqlite*
+courses/.next/
 
 # Logs & OS
 npm-debug.log*
