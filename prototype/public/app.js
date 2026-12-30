@@ -240,7 +240,7 @@ function renderAuthGate(mode = 'login', banner = null) {
         });
         renderAuthGate('login', {
           ok: true,
-          text: 'Account created! Check your @vvitu.ac.in inbox to verify your email, then sign in.',
+          text: 'Account created! You can sign in now.',
         });
       } catch (err) {
         renderAuthGate('signup', { ok: false, text: err.message });
