@@ -3,73 +3,97 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ClassHub — Academic Workspace</title>
+    <title>ClassHub — VVITU Academic Portal</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
-    <header class="topbar">
-      <div class="topbar-inner">
+    <div class="shell" id="shell">
+      <aside class="sidebar" id="sidebar" hidden>
         <a href="#overview" class="brand">
           <span class="brand-mark" aria-hidden="true">C</span>
           <span>ClassHub</span>
         </a>
-        <nav class="nav" id="nav">
+        <nav class="side-nav" id="nav" aria-label="Primary">
+          <div class="nav-group-label">Academic</div>
           <button data-tab="overview" class="nav-link active">Overview</button>
           <button data-tab="materials" class="nav-link">Materials</button>
-          <button data-tab="announcements" class="nav-link">Announcements</button>
           <button data-tab="assignments" class="nav-link">Assignments</button>
+          <button data-tab="announcements" class="nav-link">Announcements</button>
           <button data-tab="timetable" class="nav-link">Timetable</button>
-          <button data-tab="pages" class="nav-link">Pages</button>
+          <button data-tab="pages" class="nav-link">Handbook</button>
+          <div class="nav-group-label" id="admin-group-label" hidden>Administration</div>
+          <button data-tab="admin" id="admin-nav-btn" class="nav-link" hidden>Registry &amp; Admin</button>
         </nav>
-        <div class="account">
+        <div class="sidebar-foot">
           <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Toggle day and night mode" title="Toggle theme">
             <span class="theme-thumb" aria-hidden="true"></span>
           </button>
-          <div class="profile-wrap" id="profile-wrap" hidden>
-            <button type="button" id="profile-btn" class="profile-btn" aria-haspopup="true" aria-expanded="false">
-              <span id="profile-avatar" class="profile-avatar">U</span>
-              <span id="profile-label" class="profile-label">Account</span>
-            </button>
-            <div id="profile-menu" class="profile-menu" hidden>
-              <div class="profile-head">
-                <div id="pm-name" class="pm-name"></div>
-                <div id="pm-email" class="pm-email"></div>
+          <span id="theme-label" class="sidebar-foot-label">Light</span>
+        </div>
+      </aside>
+
+      <div class="main-col">
+        <header class="topbar" id="topbar" hidden>
+          <div class="topbar-inner">
+            <div class="topbar-left">
+              <a href="#overview" class="brand mobile-brand">
+                <span class="brand-mark" aria-hidden="true">C</span>
+                <span>ClassHub</span>
+              </a>
+              <span id="crumb" class="crumb">Overview</span>
+            </div>
+            <div class="account">
+              <div class="profile-wrap" id="profile-wrap">
+                <button type="button" id="profile-btn" class="profile-btn" aria-haspopup="true" aria-expanded="false">
+                  <span id="profile-avatar" class="profile-avatar">U</span>
+                  <span id="profile-label" class="profile-label">Account</span>
+                </button>
+                <div id="profile-menu" class="profile-menu" hidden>
+                  <div class="profile-head">
+                    <div id="pm-name" class="pm-name"></div>
+                    <div id="pm-email" class="pm-email"></div>
+                  </div>
+                  <div class="profile-meta">
+                    <div class="pm-row"><span>Role</span><strong id="pm-role"></strong></div>
+                    <div class="pm-row"><span>Roll No</span><strong id="pm-roll" class="mono"></strong></div>
+                    <div class="pm-row"><span>Section</span><strong id="pm-section" class="mono"></strong></div>
+                  </div>
+                  <button id="signout-btn" class="pm-signout" type="button">Sign out</button>
+                </div>
               </div>
-              <div class="profile-meta">
-                <div class="pm-row"><span>Role</span><strong id="pm-role"></strong></div>
-                <div class="pm-row"><span>Roll No</span><strong id="pm-roll" class="mono"></strong></div>
-                <div class="pm-row"><span>Section</span><strong id="pm-section" class="mono"></strong></div>
-              </div>
-              <button id="signout-btn" class="pm-signout" type="button">Sign out</button>
             </div>
           </div>
-        </div>
-      </div>
-    </header>
+          <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile navigation">
+            <button data-tab="overview" class="nav-link active">Overview</button>
+            <button data-tab="materials" class="nav-link">Materials</button>
+            <button data-tab="assignments" class="nav-link">Assignments</button>
+            <button data-tab="announcements" class="nav-link">Announcements</button>
+            <button data-tab="timetable" class="nav-link">Timetable</button>
+            <button data-tab="pages" class="nav-link">Handbook</button>
+            <button data-tab="admin" id="admin-mob-btn" class="nav-link" hidden>Admin</button>
+          </nav>
+        </header>
 
-    <main class="container">
-      <div id="toast" class="toast" hidden></div>
-      <div id="app">
-        <div class="skeleton-page">
-          <div class="skeleton sk-title"></div>
-          <div class="skeleton sk-sub"></div>
-          <div class="summary-row" style="margin-top:24px">
-            <div class="skeleton sk-card"></div>
-            <div class="skeleton sk-card"></div>
-            <div class="skeleton sk-card"></div>
+        <main class="container">
+          <div id="toast" class="toast" hidden></div>
+          <div id="app">
+            <div class="skeleton-page">
+              <div class="skeleton sk-title"></div>
+              <div class="skeleton sk-sub"></div>
+              <div class="skeleton sk-panel" style="margin-top:24px"></div>
+            </div>
           </div>
-          <div class="skeleton sk-panel"></div>
-        </div>
-      </div>
-    </main>
+        </main>
 
-    <footer class="footer">
-      <span>© 2026 ClassHub · VVITU CSE (AI &amp; ML)</span>
-      <span id="role-hint">Academic Portal</span>
-    </footer>
+        <footer class="footer">
+          <span>© 2026 ClassHub · VVITU CSE (AI &amp; ML)</span>
+          <span id="role-hint">Academic Portal</span>
+        </footer>
+      </div>
+    </div>
 
     <script type="module" src="/app.js"></script>
   </body>

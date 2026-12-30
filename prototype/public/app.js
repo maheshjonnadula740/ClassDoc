@@ -24,6 +24,13 @@ const ROLE_LABELS = {
 };
 
 const appEl = document.getElementById('app');
+const sidebarEl = document.getElementById('sidebar');
+const topbarEl = document.getElementById('topbar');
+const crumbEl = document.getElementById('crumb');
+const adminGroupLabel = document.getElementById('admin-group-label');
+const adminNavBtn = document.getElementById('admin-nav-btn');
+const adminMobBtn = document.getElementById('admin-mob-btn');
+const themeLabelEl = document.getElementById('theme-label');
 const navEl = document.getElementById('nav');
 const signoutBtn = document.getElementById('signout-btn');
 const profileWrap = document.getElementById('profile-wrap');
@@ -36,10 +43,12 @@ const toastEl = document.getElementById('toast');
 // Day / Night theme with squash animation
 const savedTheme = localStorage.getItem('classhub_theme') || 'light';
 document.documentElement.dataset.theme = savedTheme;
+if (themeLabelEl) themeLabelEl.textContent = savedTheme === 'dark' ? 'Dark' : 'Light';
 themeToggle.addEventListener('click', () => {
   themeToggle.classList.add('is-squashing');
   const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = next;
+  if (themeLabelEl) themeLabelEl.textContent = next === 'dark' ? 'Dark' : 'Light';
   localStorage.setItem('classhub_theme', next);
   setTimeout(() => themeToggle.classList.remove('is-squashing'), 180);
 });
@@ -225,8 +234,8 @@ const EYE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const EYE_OFF_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.8 5.2A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1"/><path d="M6.6 6.6C4.1 8.3 2 12 2 12s3.5 7 10 7a10.4 10.4 0 0 0 4.3-.9"/><line x1="2" y1="2" x2="22" y2="22"/></svg>`;
 
 function renderAuthGate(mode = 'login', banner = null) {
-  navEl.hidden = true;
-  profileWrap.hidden = true;
+  if (sidebarEl) sidebarEl.hidden = true;
+  if (topbarEl) topbarEl.hidden = true;
   profileMenu.hidden = true;
   roleHintEl.textContent = 'Academic Portal';
   const isSignup = mode === 'signup';
@@ -257,8 +266,26 @@ function renderAuthGate(mode = 'login', banner = null) {
                 </div>
                 <div class="field">
                   <label for="su-email">College email</label>
-                  <input id="su-email" class="input" name="email" type="email" placeholder="rollnumber@vvitu.ac.in" autocomplete="email" required />
-                  <span id="roll-preview" class="item-meta" style="margin-top:2px">Must end with @vvitu.ac.in</span>
+                  <input id="su-email" class="input" name="email" type="email" placeholder="rollnumber@vvitu.ac.in" autocomplete="email" autocapitalize="none" required />
+                  <span id="roll-preview" class="item-meta" style="margin-top:2px">Verified against the official college registry</span>
+                </div>
+                <div class="form-row">
+                  <div class="field">
+                    <label for="su-roll">Roll number</label>
+                    <input id="su-roll" class="input mono" name="roll_number" placeholder="e.g. 2025DAMBT10740" autocapitalize="characters" required />
+                  </div>
+                  <div class="field">
+                    <label for="su-branch">Branch</label>
+                    <select id="su-branch" class="select" name="branch" required>
+                      <option value="CSE (AI & ML)">CSE (AI &amp; ML)</option>
+                      <option value="CSE">CSE</option>
+                      <option value="IT">IT</option>
+                      <option value="ECE">ECE</option>
+                      <option value="EEE">EEE</option>
+                      <option value="MECH">MECH</option>
+                      <option value="CIVIL">CIVIL</option>
+                    </select>
+                  </div>
                 </div>
                 <div class="field">
                   <label for="su-section">Section</label>
@@ -375,18 +402,22 @@ function renderAuthGate(mode = 'login', banner = null) {
       });
 
     const emailInput = document.getElementById('su-email');
+    const rollInput = document.getElementById('su-roll');
     const preview = document.getElementById('roll-preview');
     emailInput.addEventListener('input', () => {
       const val = emailInput.value.trim();
       const at = val.indexOf('@');
       if (val.toLowerCase().endsWith('@vvitu.ac.in') && at > 0) {
-        preview.textContent = `Roll number detected: ${val.slice(0, at).toUpperCase()}`;
+        const extracted = val.slice(0, at).toUpperCase();
+        if (rollInput && !rollInput.dataset.touched) rollInput.value = extracted;
+        preview.textContent = `Roll number: ${extracted}`;
         preview.style.color = 'var(--ok)';
       } else {
         preview.textContent = 'Must end with @vvitu.ac.in';
         preview.style.color = 'var(--muted)';
       }
     });
+    if (rollInput) rollInput.addEventListener('input', () => { rollInput.dataset.touched = '1'; });
 
     signupForm.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -411,6 +442,8 @@ function renderAuthGate(mode = 'login', banner = null) {
           body: JSON.stringify({
             name: fd.get('name'),
             email,
+            roll_number: String(fd.get('roll_number') || '').trim().toUpperCase(),
+            branch: fd.get('branch'),
             section_slug: fd.get('section_slug'),
             password,
           }),
@@ -501,8 +534,8 @@ async function refresh(routeByRole = false) {
     state = await api(`/api/state${qs}`);
     detectLiveUpdates(state);
     startLiveSync();
-    navEl.hidden = false;
-    profileWrap.hidden = false;
+    if (sidebarEl) sidebarEl.hidden = false;
+    if (topbarEl) topbarEl.hidden = false;
     if (routeByRole || !location.hash) {
       currentTab = defaultTabForRole(state.user.role);
       location.hash = currentTab;
@@ -520,7 +553,23 @@ async function refresh(routeByRole = false) {
 }
 
 function renderChrome() {
-  document.querySelectorAll('.nav-link').forEach((btn) => {
+  const isStaff = (state.user.rank || 0) >= 30;
+  if (adminGroupLabel) adminGroupLabel.hidden = !isStaff;
+  if (adminNavBtn) adminNavBtn.hidden = !isStaff;
+  if (adminMobBtn) adminMobBtn.hidden = !isStaff;
+
+  const tabTitles = {
+    overview: 'Overview',
+    materials: 'Materials',
+    assignments: 'Assignments',
+    announcements: 'Announcements',
+    timetable: 'Timetable',
+    pages: 'Handbook',
+    admin: 'Registry & Admin',
+  };
+  if (crumbEl) crumbEl.textContent = tabTitles[currentTab] || 'Overview';
+
+  document.querySelectorAll('.nav-link[data-tab]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === currentTab);
   });
 
@@ -1939,12 +1988,259 @@ function renderPages() {
   }
 }
 
+function renderAdmin() {
+  if ((state.user.rank || 0) < 30) {
+    currentTab = 'overview';
+    return renderOverview();
+  }
+  const students = state.college_students || [];
+  const allowlist = state.allowlist || [];
+  const auditLogs = state.audit_logs || [];
+  const canManageRoster = (state.user.rank || 0) >= 35;
+
+  appEl.innerHTML = `
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Registry &amp; Admin</h1>
+        <p class="page-subtitle">Verified college student roster, staff approvals, subjects, and audit history.</p>
+      </div>
+      ${state.user.role === 'main_admin' ? `<a class="btn" href="/api/admin/backup" target="_blank" rel="noreferrer">Download Backup (.json)</a>` : ''}
+    </div>
+
+    <div class="summary-row">
+      <div class="stat">
+        <div class="stat-kicker">Registered Students</div>
+        <div class="stat-value">${students.length}</div>
+        <div class="stat-meta">${students.filter((s) => s.claimed_at).length} claimed · ${students.filter((s) => !s.claimed_at).length} pending</div>
+      </div>
+      <div class="stat">
+        <div class="stat-kicker">Authorized Staff</div>
+        <div class="stat-value">${allowlist.length}</div>
+        <div class="stat-meta">${allowlist.filter((a) => a.claimed_at).length} active · ${allowlist.filter((a) => !a.claimed_at).length} pending</div>
+      </div>
+      <div class="stat">
+        <div class="stat-kicker">Subjects</div>
+        <div class="stat-value">${state.subjects.length}</div>
+        <div class="stat-meta">${state.sections.length} active sections</div>
+      </div>
+    </div>
+
+    ${
+      canManageRoster
+        ? `<details class="composer">
+            <summary>Add student to college registry</summary>
+            <form class="form" id="add-student-form">
+              <div class="form-row">
+                <div class="field">
+                  <label for="st-roll">Roll number</label>
+                  <input id="st-roll" class="input mono" name="roll_number" placeholder="2025DAMBT10001" required />
+                </div>
+                <div class="field">
+                  <label for="st-name">Full name</label>
+                  <input id="st-name" class="input" name="full_name" placeholder="Student full name" required />
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="field">
+                  <label for="st-branch">Branch</label>
+                  <select id="st-branch" class="select" name="branch" required>
+                    <option value="CSE (AI & ML)">CSE (AI &amp; ML)</option>
+                    <option value="CSE">CSE</option>
+                    <option value="IT">IT</option>
+                    <option value="ECE">ECE</option>
+                    <option value="EEE">EEE</option>
+                    <option value="MECH">MECH</option>
+                    <option value="CIVIL">CIVIL</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="st-sec">Section</label>
+                  <select id="st-sec" class="select" name="section_id" required>
+                    ${state.sections.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="st-email">College email (optional)</label>
+                <input id="st-email" class="input" name="email" type="email" placeholder="rollnumber@vvitu.ac.in" />
+              </div>
+              <div><button class="btn btn-primary" type="submit">Add student</button></div>
+            </form>
+          </details>
+
+          <details class="composer">
+            <summary>Bulk import students (CSV)</summary>
+            <form class="form" id="bulk-student-form">
+              <div class="field">
+                <label for="st-csv">One per line: <code>roll_number,full_name,branch,section,email</code></label>
+                <textarea id="st-csv" class="textarea mono" name="csv" placeholder="2025DAMBT10001,Student Name,CSE (AI & ML),a,2025dambt10001@vvitu.ac.in" style="min-height:92px" required></textarea>
+              </div>
+              <div><button class="btn btn-primary" type="submit">Import students</button></div>
+            </form>
+          </details>`
+        : ''
+    }
+
+    <section class="section">
+      <h2 class="section-heading">Official Student Registry (${students.length})</h2>
+      <div class="table-wrap">
+        ${
+          students.length
+            ? `<table class="tt">
+                <thead>
+                  <tr>
+                    <th>Roll No</th>
+                    <th>Name</th>
+                    <th>Branch</th>
+                    <th>Section</th>
+                    <th>Status</th>
+                    ${canManageRoster ? '<th></th>' : ''}
+                  </tr>
+                </thead>
+                <tbody>
+                  ${students
+                    .map(
+                      (s) => `
+                    <tr>
+                      <td class="mono"><strong>${esc(s.roll_number)}</strong></td>
+                      <td>${esc(s.full_name)}</td>
+                      <td>${esc(s.branch)}</td>
+                      <td class="mono">${sectionShort(s.section_id)}</td>
+                      <td>${s.claimed_at ? '<span class="tag tag-ok">Verified</span>' : '<span class="tag">Unclaimed</span>'}</td>
+                      ${canManageRoster ? `<td><button type="button" class="btn-ghost-danger" data-del-student="${esc(s.roll_number)}">Hold to remove</button></td>` : ''}
+                    </tr>`
+                    )
+                    .join('')}
+                </tbody>
+              </table>`
+            : `<div class="empty">No students in the registry yet. Add or bulk import your college roster above.</div>`
+        }
+      </div>
+    </section>
+
+    <section class="section">
+      <h2 class="section-heading">Authorized Positions (${allowlist.length})</h2>
+      <div class="table-wrap">
+        ${
+          allowlist.length
+            ? `<table class="tt">
+                <thead><tr><th>Email</th><th>Role</th><th>Section</th><th>Status</th><th></th></tr></thead>
+                <tbody>
+                  ${allowlist
+                    .map(
+                      (a) => `
+                    <tr>
+                      <td>${esc(a.email)}</td>
+                      <td><strong>${esc(ROLE_LABELS[a.role] || a.role)}</strong></td>
+                      <td class="mono">${a.section_id ? sectionShort(a.section_id) : 'All'}</td>
+                      <td>${a.claimed_at ? '<span class="tag tag-ok">Active</span>' : '<span class="tag tag-warn">Pending</span>'}</td>
+                      <td><button type="button" class="btn-ghost-danger" data-del-allow="${esc(a.email)}">Hold to remove</button></td>
+                    </tr>`
+                    )
+                    .join('')}
+                </tbody>
+              </table>`
+            : `<div class="empty">No staff positions pre-approved yet.</div>`
+        }
+      </div>
+    </section>
+
+    ${
+      canManageRoster
+        ? `<section class="section">
+            <h2 class="section-heading">Recent Audit Log (${auditLogs.length})</h2>
+            <div class="table-wrap">
+              ${
+                auditLogs.length
+                  ? `<table class="tt">
+                      <thead><tr><th>Date</th><th>Actor</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead>
+                      <tbody>
+                        ${auditLogs
+                          .map(
+                            (l) => `
+                          <tr>
+                            <td class="mono">${fmtDate(l.created_at)}</td>
+                            <td>${esc(l.actor_email)}</td>
+                            <td><span class="tag">${esc(l.action)}</span></td>
+                            <td class="mono">${esc(l.target)}</td>
+                            <td>${esc(l.detail || '—')}</td>
+                          </tr>`
+                          )
+                          .join('')}
+                      </tbody>
+                    </table>`
+                  : `<div class="empty">No administrative events yet.</div>`
+              }
+            </div>
+          </section>`
+        : ''
+    }
+  `;
+
+  document.getElementById('add-student-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api('/api/admin/students', {
+        method: 'POST',
+        body: JSON.stringify({
+          roll_number: fd.get('roll_number'),
+          full_name: fd.get('full_name'),
+          branch: fd.get('branch'),
+          section_id: fd.get('section_id'),
+          email: fd.get('email') || '',
+        }),
+      });
+      showToast('Student added to registry');
+      await refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  document.getElementById('bulk-student-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      const res = await api('/api/admin/students/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ csv: fd.get('csv') }),
+      });
+      showToast(`Imported ${res.imported} student(s) (${res.skipped} skipped)`);
+      await refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  bindHoldToDelete('[data-del-student]', async (btn) => {
+    try {
+      await api(`/api/admin/students/${encodeURIComponent(btn.dataset.delStudent)}`, { method: 'DELETE' });
+      showToast('Student removed from registry');
+      await refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  bindHoldToDelete('[data-del-allow]', async (btn) => {
+    try {
+      await api(`/api/admin/allowlist/${encodeURIComponent(btn.dataset.delAllow)}`, { method: 'DELETE' });
+      showToast('Pre-approval revoked');
+      await refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+}
+
 function renderTab() {
   if (currentTab === 'materials') return renderMaterials();
   if (currentTab === 'announcements') return renderAnnouncements();
   if (currentTab === 'assignments') return renderAssignments();
   if (currentTab === 'timetable') return renderTimetable();
   if (currentTab === 'pages') return renderPages();
+  if (currentTab === 'admin') return renderAdmin();
   currentTab = 'overview';
   return renderOverview();
 }

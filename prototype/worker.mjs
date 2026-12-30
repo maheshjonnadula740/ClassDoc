@@ -244,23 +244,55 @@ export default {
         const body = await req.json().catch(() => ({}));
         const email = String(body.email || '').trim().toLowerCase();
         const password = String(body.password || '');
+        const rollNumber = cleanText(body.roll_number || rollFromEmail(email), 32).toUpperCase();
+        const branch = cleanText(body.branch || 'CSE (AI & ML)', 64);
+        const sectionSlug = cleanText(body.section_slug || '', 16).toLowerCase();
+        const sectionId = ['a', 'b', 'c'].includes(sectionSlug) ? `sec-${sectionSlug}` : null;
+
         if (!isAllowedEmail(email, domain)) return json({ error: `Only @${domain} email addresses are allowed.` }, 400);
         if (password.length < 6) return json({ error: 'Password must be at least 6 characters.' }, 400);
+
+        // Allow pre-approved staff (Faculty / HOD / Principal / Admin) to bypass student roster check
+        const staffAllow = await tidbQuery(env, 'SELECT role FROM role_allowlist WHERE email = ? LIMIT 1', [email]);
+        const isStaff = staffAllow.length > 0 && ['faculty', 'hod', 'principal', 'main_admin'].includes(staffAllow[0].role);
+
+        if (!isStaff) {
+          if (!rollNumber || !branch || !sectionId) {
+            return json({ error: 'Roll number, branch, and section are required.' }, 400);
+          }
+          const reg = await tidbQuery(
+            env,
+            'SELECT roll_number, full_name, branch, section_id FROM college_students WHERE UPPER(roll_number) = ? LIMIT 1',
+            [rollNumber]
+          );
+          if (reg.length === 0) {
+            return json({ error: `Roll number ${rollNumber} is not in the official college registry. Ask your admin to add it first.` }, 403);
+          }
+          if (reg[0].section_id !== sectionId) {
+            return json({ error: `Section mismatch for ${rollNumber}. Please select your registered section.` }, 403);
+          }
+          if (String(reg[0].branch).toLowerCase() !== branch.toLowerCase()) {
+            return json({ error: `Branch mismatch for ${rollNumber}. Registered branch is ${reg[0].branch}.` }, 403);
+          }
+        }
+
         const res = await fetch(`${env.SUPABASE_URL}/auth/v1/signup`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', apikey: env.SUPABASE_ANON_KEY },
           body: JSON.stringify({
             email,
             password,
-            data: { name: String(body.name || '').trim() || rollFromEmail(email), roll_number: rollFromEmail(email), section_slug: body.section_slug || null },
+            data: { name: cleanText(body.name || rollNumber, 120), roll_number: rollNumber, branch, section_slug: sectionSlug || null },
           }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) return json({ error: data.msg || data.message || data.error_description || `Signup failed (${res.status}).` }, 400);
-        // Supabase returns HTTP 200 with empty identities[] when the email is already registered.
         const identities = data.identities || data.user?.identities;
         if (Array.isArray(identities) && identities.length === 0) {
           return json({ error: 'An account with this email already exists. Switch to Sign in and use your original password.' }, 409);
+        }
+        if (!isStaff) {
+          await tidbQuery(env, 'UPDATE college_students SET email = ?, claimed_at = CURRENT_TIMESTAMP WHERE UPPER(roll_number) = ?', [email, rollNumber]);
         }
         return json({ ok: true, user: { id: data.user?.id || data.id, email: data.user?.email || data.email } }, 201);
       }
@@ -427,6 +459,9 @@ export default {
         const auditLogs = hasMinRank(user, 'hod')
           ? await tidbQuery(env, 'SELECT id, actor_email, action, target, detail, created_at FROM audit_logs ORDER BY created_at DESC LIMIT 25').catch(() => [])
           : [];
+        const collegeStudents = hasMinRank(user, 'faculty')
+          ? await tidbQuery(env, 'SELECT roll_number, full_name, email, branch, section_id, claimed_at FROM college_students ORDER BY section_id, roll_number').catch(() => [])
+          : [];
 
         return json({
           user,
@@ -440,8 +475,9 @@ export default {
             is_global_scope: hasMinRank(user, 'faculty'),
           },
           role_meta: ROLE_META,
-          users: hasMinRank(user, 'faculty') ? await tidbQuery(env, 'SELECT id, name, email, role, section_id, roll_number FROM users ORDER BY role, name') : [user],
+          users: hasMinRank(user, 'faculty') ? await tidbQuery(env, 'SELECT id, name, email, role, branch, section_id, roll_number FROM users ORDER BY role, name') : [user],
           allowlist,
+          college_students: collegeStudents,
           audit_logs: auditLogs,
           sections,
           subjects,
@@ -913,6 +949,72 @@ export default {
         if (rankOf(user) <= rankOf(rows[0].role)) return json({ error: 'Forbidden' }, 403);
         await tidbQuery(env, 'DELETE FROM role_allowlist WHERE email = ?', [targetEmail]);
         await auditLog(env, user.email, 'allowlist.revoke', targetEmail, rows[0].role);
+        return json({ ok: true });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/admin/students') {
+        if (!hasMinRank(user, 'faculty')) return json({ error: 'Forbidden' }, 403);
+        const rows = await tidbQuery(env, 'SELECT roll_number, full_name, email, branch, section_id, claimed_at FROM college_students ORDER BY section_id, roll_number');
+        return json({ students: rows });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/admin/students') {
+        if (!hasMinRank(user, 'hod')) return json({ error: 'Only HOD, Principal, or Main Admin can add students to the registry.' }, 403);
+        const body = await req.json().catch(() => ({}));
+        const roll = cleanText(body.roll_number, 32).toUpperCase();
+        const fullName = cleanText(body.full_name, 120);
+        const branch = cleanText(body.branch || 'CSE (AI & ML)', 64);
+        const secRaw = cleanText(body.section_id || 'sec-a', 16).toLowerCase();
+        const sectionId = ['sec-a', 'sec-b', 'sec-c'].includes(secRaw) ? secRaw : `sec-${secRaw}`;
+        const email = body.email ? cleanText(body.email, 255).toLowerCase() : null;
+        if (!roll || !fullName || !branch || !['sec-a', 'sec-b', 'sec-c'].includes(sectionId)) {
+          return json({ error: 'Roll number, full name, branch, and valid section (a/b/c) are required.' }, 400);
+        }
+        await tidbQuery(
+          env,
+          `INSERT INTO college_students (roll_number, full_name, email, branch, section_id)
+           VALUES (?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE full_name = VALUES(full_name), email = VALUES(email), branch = VALUES(branch), section_id = VALUES(section_id)`,
+          [roll, fullName, email, branch, sectionId]
+        );
+        await auditLog(env, user.email, 'student.register', roll, `${fullName} · ${branch} · ${sectionId}`);
+        return json({ ok: true, roll_number: roll }, 201);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/admin/students/bulk') {
+        if (!hasMinRank(user, 'hod')) return json({ error: 'Only HOD, Principal, or Main Admin can bulk import students.' }, 403);
+        const body = await req.json().catch(() => ({}));
+        const lines = String(body.csv || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        if (lines.length === 0 || lines.length > 500) return json({ error: 'Provide 1–500 CSV lines: roll_number,full_name,branch,section,email' }, 400);
+        let imported = 0;
+        let skipped = 0;
+        for (const line of lines) {
+          const [rawRoll, rawName, rawBranch, rawSec, rawEmail] = line.split(',').map((s) => String(s || '').trim());
+          const roll = rawRoll.toUpperCase();
+          if (!roll || roll === 'ROLL_NUMBER' || !rawName) { skipped += 1; continue; }
+          const branch = rawBranch || 'CSE (AI & ML)';
+          const secNorm = rawSec.toLowerCase();
+          const sectionId = ['sec-a', 'sec-b', 'sec-c'].includes(secNorm) ? secNorm : ['a', 'b', 'c'].includes(secNorm) ? `sec-${secNorm}` : 'sec-a';
+          const email = rawEmail ? rawEmail.toLowerCase() : null;
+          await tidbQuery(
+            env,
+            `INSERT INTO college_students (roll_number, full_name, email, branch, section_id)
+             VALUES (?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE full_name = VALUES(full_name), email = VALUES(email), branch = VALUES(branch), section_id = VALUES(section_id)`,
+            [roll, rawName, email, branch, sectionId]
+          );
+          imported += 1;
+        }
+        await auditLog(env, user.email, 'student.bulk_import', `${imported} students`, `${skipped} skipped`);
+        return json({ ok: true, imported, skipped }, 201);
+      }
+
+      const stuDel = pathname.match(/^\/api\/admin\/students\/([^/]+)$/);
+      if (req.method === 'DELETE' && stuDel) {
+        if (!hasMinRank(user, 'hod')) return json({ error: 'Forbidden' }, 403);
+        const roll = decodeURIComponent(stuDel[1]).toUpperCase();
+        await tidbQuery(env, 'DELETE FROM college_students WHERE roll_number = ?', [roll]);
+        await auditLog(env, user.email, 'student.remove', roll);
         return json({ ok: true });
       }
 
