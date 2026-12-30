@@ -894,6 +894,61 @@ export default {
         return json({ audit_logs: rows });
       }
 
+      // --- Milestone 5: Bulk CSV allowlist import & full JSON backup export ---
+      if (req.method === 'POST' && pathname === '/api/admin/allowlist/bulk') {
+        if (!hasMinRank(user, 'hod')) return json({ error: 'Only HOD, Principal, or Main Admin can bulk import positions.' }, 403);
+        const body = await req.json().catch(() => ({}));
+        const raw = String(body.csv || '');
+        const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        if (lines.length === 0 || lines.length > 500) {
+          return json({ error: 'Provide between 1 and 500 CSV lines (email,role,section_id).' }, 400);
+        }
+        let imported = 0;
+        let skipped = 0;
+        for (const line of lines) {
+          const [rawEmail, rawRole, rawSec] = line.split(',').map((s) => String(s || '').trim());
+          const email = rawEmail.toLowerCase();
+          if (email === 'email' || !isAllowedEmail(email, domain)) { skipped += 1; continue; }
+          if (email === user.email.toLowerCase()) { skipped += 1; continue; }
+          const role = ROLE_RANKS[rawRole] ? rawRole : 'student';
+          if (rankOf(user) <= rankOf(role)) { skipped += 1; continue; }
+          const sectionId = rawSec ? (['sec-a', 'sec-b', 'sec-c'].includes(rawSec) ? rawSec : ['a', 'b', 'c'].includes(rawSec.toLowerCase()) ? `sec-${rawSec.toLowerCase()}` : null) : null;
+          await tidbQuery(
+            env,
+            `INSERT INTO role_allowlist (email, role, section_id, approved_by)
+             VALUES (?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE role = VALUES(role), section_id = VALUES(section_id), approved_by = VALUES(approved_by)`,
+            [email, role, sectionId, user.email]
+          );
+          const existing = await tidbQuery(env, 'SELECT id FROM users WHERE lower(email) = ? LIMIT 1', [email]);
+          if (existing.length > 0) {
+            await tidbQuery(env, 'UPDATE users SET role = ?, section_id = COALESCE(?, section_id) WHERE id = ?', [role, sectionId, existing[0].id]);
+            await tidbQuery(env, 'UPDATE role_allowlist SET claimed_at = CURRENT_TIMESTAMP WHERE email = ?', [email]);
+          }
+          imported += 1;
+        }
+        await auditLog(env, user.email, 'allowlist.bulk_import', `${imported} rows`, `${skipped} skipped`);
+        return json({ ok: true, imported, skipped }, 201);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/admin/backup') {
+        if (!hasMinRank(user, 'main_admin')) return json({ error: 'Only Main Admin can export backups.' }, 403);
+        const tables = ['sections', 'users', 'subjects', 'announcements', 'announcement_targets', 'materials', 'material_targets', 'assignments', 'assignment_targets', 'submissions', 'timetable_entries', 'timetable_pdfs', 'cms_pages', 'role_allowlist', 'audit_logs'];
+        const snapshot = { exported_at: new Date().toISOString(), exported_by: user.email, tables: {} };
+        for (const t of tables) {
+          snapshot.tables[t] = await tidbQuery(env, `SELECT * FROM ${t}`).catch(() => []);
+        }
+        await auditLog(env, user.email, 'backup.export', 'full-snapshot', `${tables.length} tables`);
+        return new Response(JSON.stringify(snapshot, null, 2), {
+          status: 200,
+          headers: {
+            ...SECURITY_HEADERS,
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Disposition': `attachment; filename="classhub-backup-${new Date().toISOString().slice(0, 10)}.json"`,
+          },
+        });
+      }
+
       return json({ error: 'Not found' }, 404);
     } catch (err) {
       return json({ error: err.message || 'Internal server error' }, 500);

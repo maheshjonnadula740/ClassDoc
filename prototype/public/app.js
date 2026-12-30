@@ -1699,7 +1699,19 @@ function renderPages() {
 
               ${
                 (state.user.rank || 0) >= 35
-                  ? `<h2 class="section-heading" style="margin-top:24px">Recent Audit Log (${(state.audit_logs || []).length})</h2>
+                  ? `<h2 class="section-heading" style="margin-top:24px">Bulk Import Roster / Positions (CSV)</h2>
+                    <form class="form" id="bulk-allow-form" style="padding:0;margin-bottom:20px">
+                      <div class="field">
+                        <label for="bulk-csv">One per line: <code>email,role,section</code> (e.g. <code>2025dambt10001@vvitu.ac.in,student,a</code>)</label>
+                        <textarea id="bulk-csv" class="textarea" name="csv" placeholder="2025dambt10001@vvitu.ac.in,student,a&#10;hod.aiml@vvitu.ac.in,hod," style="min-height:84px;font-family:'JetBrains Mono',monospace;font-size:12px" required></textarea>
+                      </div>
+                      <div style="display:flex;gap:8px;flex-wrap:wrap">
+                        <button class="btn btn-primary" type="submit">Import CSV</button>
+                        ${state.user.role === 'main_admin' ? `<a class="btn" href="/api/admin/backup" target="_blank" rel="noreferrer">Download DB Backup (.json)</a>` : ''}
+                      </div>
+                    </form>
+
+                    <h2 class="section-heading" style="margin-top:24px">Recent Audit Log (${(state.audit_logs || []).length})</h2>
                     <div class="table-wrap">
                       ${
                         state.audit_logs?.length
@@ -1814,6 +1826,24 @@ function renderPages() {
       showToast(err.message, true);
     }
   });
+
+  const bulkForm = document.getElementById('bulk-allow-form');
+  if (bulkForm) {
+    bulkForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(bulkForm);
+      try {
+        const res = await api('/api/admin/allowlist/bulk', {
+          method: 'POST',
+          body: JSON.stringify({ csv: fd.get('csv') }),
+        });
+        showToast(`Imported ${res.imported} row(s) (${res.skipped} skipped)`);
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
 
   const allowForm = document.getElementById('allowlist-form');
   if (allowForm) {
