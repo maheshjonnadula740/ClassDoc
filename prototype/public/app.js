@@ -4,6 +4,10 @@ let materialSubjectFilter = 'all';
 let timetableSectionFilter = null;
 let searchQuery = '';
 let assignmentStatusFilter = 'all';
+let knownAnnIds = null;
+let knownAsgIds = null;
+let knownMatIds = null;
+let liveSyncTimer = null;
 
 const ROLE_LABELS = {
   student: 'Student',
@@ -251,10 +255,81 @@ function renderAuthGate(mode = 'login', banner = null) {
   }
 }
 
+function isUserEditing() {
+  const active = document.activeElement;
+  if (active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return true;
+  if (appEl.querySelector('details.composer[open]')) return true;
+  return false;
+}
+
+function detectLiveUpdates(nextState) {
+  const nextAnn = new Set((nextState.announcements || []).map((a) => a.id));
+  const nextAsg = new Set((nextState.assignments || []).map((a) => a.id));
+  const nextMat = new Set((nextState.materials || []).map((m) => m.id));
+
+  if (knownAnnIds !== null) {
+    const newAnn = (nextState.announcements || []).find((a) => !knownAnnIds.has(a.id));
+    const newAsg = (nextState.assignments || []).find((a) => !knownAsgIds.has(a.id));
+    const newMat = (nextState.materials || []).find((m) => !knownMatIds.has(m.id));
+    if (newAnn) {
+      showToast(`New notice: ${newAnn.title}`);
+    } else if (newAsg) {
+      showToast(`New assignment: ${newAsg.title}`);
+    } else if (newMat) {
+      showToast(`New material: ${newMat.title}`);
+    }
+    const changed = Boolean(
+      newAnn || newAsg || newMat ||
+      nextAnn.size !== knownAnnIds.size ||
+      nextAsg.size !== knownAsgIds.size ||
+      nextMat.size !== knownMatIds.size
+    );
+    knownAnnIds = nextAnn;
+    knownAsgIds = nextAsg;
+    knownMatIds = nextMat;
+    return changed;
+  }
+
+  knownAnnIds = nextAnn;
+  knownAsgIds = nextAsg;
+  knownMatIds = nextMat;
+  return false;
+}
+
+function startLiveSync() {
+  if (liveSyncTimer) return;
+  liveSyncTimer = setInterval(async () => {
+    if (!state || document.hidden || isUserEditing()) return;
+    try {
+      const qs = timetableSectionFilter ? `?timetable_section=${encodeURIComponent(timetableSectionFilter)}` : '';
+      const fresh = await api(`/api/state${qs}`);
+      if (detectLiveUpdates(fresh)) {
+        state = fresh;
+        renderChrome();
+        renderTab();
+      }
+    } catch {
+      // Ignore transient background poll errors
+    }
+  }, 15_000);
+}
+
+function stopLiveSync() {
+  if (liveSyncTimer) {
+    clearInterval(liveSyncTimer);
+    liveSyncTimer = null;
+  }
+  knownAnnIds = null;
+  knownAsgIds = null;
+  knownMatIds = null;
+}
+
 async function refresh(routeByRole = false) {
   const qs = timetableSectionFilter ? `?timetable_section=${encodeURIComponent(timetableSectionFilter)}` : '';
   try {
     state = await api(`/api/state${qs}`);
+    detectLiveUpdates(state);
+    startLiveSync();
     navEl.hidden = false;
     signoutBtn.hidden = false;
     if (routeByRole || !location.hash) {
@@ -264,6 +339,7 @@ async function refresh(routeByRole = false) {
     renderChrome();
     renderTab();
   } catch (err) {
+    stopLiveSync();
     if (String(err.message).toLowerCase().includes('authentication required')) {
       renderAuthGate();
       return;
@@ -1520,6 +1596,7 @@ document.querySelectorAll('.nav-link').forEach((btn) =>
 signoutBtn.addEventListener('click', async () => {
   try {
     await api('/api/auth/logout', { method: 'POST' });
+    stopLiveSync();
     state = null;
     materialSubjectFilter = 'all';
     timetableSectionFilter = null;
@@ -1527,6 +1604,12 @@ signoutBtn.addEventListener('click', async () => {
     renderAuthGate();
   } catch (err) {
     showToast(err.message, true);
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state && !isUserEditing()) {
+    refresh();
   }
 });
 
