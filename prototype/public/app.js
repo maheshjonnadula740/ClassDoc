@@ -290,9 +290,12 @@ function renderAuthGate(mode = 'login', banner = null) {
                   <input id="sb-email" class="input" name="email" type="email" placeholder="rollnumber@vvitu.ac.in" autocomplete="username email" autocapitalize="none" spellcheck="false" required />
                 </div>
                 <div class="field">
-                  <label for="sb-password">Password</label>
+                  <div style="display:flex;justify-content:space-between;align-items:baseline">
+                    <label for="sb-password">Password</label>
+                    <button type="button" id="forgot-pw-link" style="background:none;border:none;padding:0;font:inherit;font-size:12px;color:var(--link);cursor:pointer">Forgot password?</button>
+                  </div>
                   <div class="pw-wrap">
-                    <input id="sb-password" class="input" name="password" type="password" placeholder="••••••••" minlength="6" autocomplete="current-password" required />
+                    <input id="sb-password" class="input" name="password" type="password" placeholder="••••••••" minlength="6" autocomplete="current-password" autocapitalize="none" autocorrect="off" required />
                     <button type="button" class="pw-toggle" data-peek="sb-password" aria-label="Show password">${EYE_ICON}</button>
                   </div>
                 </div>
@@ -315,6 +318,24 @@ function renderAuthGate(mode = 'login', banner = null) {
       btn.innerHTML = show ? EYE_OFF_ICON : EYE_ICON;
       btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
     });
+  });
+
+  document.getElementById('forgot-pw-link')?.addEventListener('click', async () => {
+    const emailInput = document.getElementById('sb-email');
+    const email = String(emailInput?.value || '').trim();
+    if (!email || !email.toLowerCase().endsWith('@vvitu.ac.in')) {
+      renderAuthGate('login', { ok: false, text: 'Enter your @vvitu.ac.in email above first, then click "Forgot password?".' });
+      return;
+    }
+    try {
+      const res = await api('/api/auth/reset-password', {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      });
+      renderAuthGate('login', { ok: true, text: res.message || 'Password reset email sent.' });
+    } catch (err) {
+      renderAuthGate('login', { ok: false, text: err.message });
+    }
   });
 
   const loginForm = document.getElementById('sb-login-form');

@@ -267,18 +267,46 @@ export default {
 
       if (req.method === 'POST' && pathname === '/api/auth/login') {
         const body = await req.json().catch(() => ({}));
+        const email = String(body.email || '').trim().toLowerCase();
+        const password = String(body.password || '');
+        if (!email || !password) return json({ error: 'Email and password are required.' }, 400);
         const res = await fetch(`${env.SUPABASE_URL}/auth/v1/token?grant_type=password`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', apikey: env.SUPABASE_ANON_KEY },
-          body: JSON.stringify({ email: String(body.email || '').trim(), password: String(body.password || '') }),
+          body: JSON.stringify({ email, password }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) return json({ error: data.msg || data.message || data.error_description || `Invalid email or password (${res.status}).` }, 401);
+        if (!res.ok) {
+          const msg = data.msg || data.message || data.error_description || '';
+          const friendly = /invalid login credentials/i.test(msg)
+            ? 'Incorrect email or password. Use the eye icon to verify your password, or click "Forgot password?" below.'
+            : msg || `Invalid email or password (${res.status}).`;
+          return json({ error: friendly }, 401);
+        }
         return json(
           { ok: true, user: { id: data.user?.id, email: data.user?.email } },
           200,
           { 'Set-Cookie': `sb_access_token=${encodeURIComponent(data.access_token)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${data.expires_in || 3600}` }
         );
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/reset-password') {
+        const body = await req.json().catch(() => ({}));
+        const email = String(body.email || '').trim().toLowerCase();
+        if (!isAllowedEmail(email, domain)) {
+          return json({ error: `Enter a valid @${domain} email address.` }, 400);
+        }
+        const redirectTo = `${url.origin}/`;
+        const res = await fetch(`${env.SUPABASE_URL}/auth/v1/recover`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', apikey: env.SUPABASE_ANON_KEY },
+          body: JSON.stringify({ email, redirect_to: redirectTo }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return json({ error: data.msg || data.message || data.error_description || `Could not send reset email (${res.status}).` }, res.status);
+        }
+        return json({ ok: true, message: `Password reset email requested for ${email}. Check your inbox (and spam/quarantine).` });
       }
 
       if (req.method === 'POST' && pathname === '/api/auth/logout') {
