@@ -546,9 +546,10 @@ function mySubjects() {
 function renderOverview() {
   const sectionLabel = state.user.section_id ? `Section ${state.user.section_id.replace('sec-', '').toUpperCase()}` : 'All sections';
   const nextClass = getNextClassToday(state.timetable);
-  const due48 = state.assignments.filter((a) => {
+  const activeAssignments = state.assignments.filter((a) => !a.my_submission);
+  const due48 = activeAssignments.filter((a) => {
     const hrs = (new Date(a.due_at).getTime() - Date.now()) / 3600_000;
-    return hrs >= 0 && hrs <= 48 && !a.my_submission;
+    return hrs >= 0 && hrs <= 48;
   });
   const pinned = state.announcements.find((a) => a.is_pinned || a.urgency === 'urgent') || state.announcements[0] || null;
   const recentMaterials = state.materials.slice(0, 4);
@@ -569,9 +570,9 @@ function renderOverview() {
         <div class="stat-meta">${nextClass ? `${esc(nextClass.label)} · <span class="mono">${esc(nextClass.entry.start_time)}</span>` : 'Enjoy your free time'}</div>
       </div>
       <div class="stat" style="cursor:pointer" id="jump-due48">
-        <div class="stat-kicker">Due in 48 Hours</div>
-        <div class="stat-value">${due48.length} ${due48.length === 1 ? 'task' : 'tasks'}</div>
-        <div class="stat-meta">${due48.length ? esc(due48[0].title) : 'All caught up — view Assignments →'}</div>
+        <div class="stat-kicker">Active Assignments</div>
+        <div class="stat-value">${activeAssignments.length} ${activeAssignments.length === 1 ? 'assignment' : 'assignments'}</div>
+        <div class="stat-meta">${due48.length ? `${due48.length} due within 48h · ${esc(due48[0].title)}` : activeAssignments.length ? esc(activeAssignments[0].title) : 'All caught up — view Assignments →'}</div>
       </div>
       <div class="stat" style="cursor:pointer" id="jump-pinned">
         <div class="stat-kicker">Pinned Circular</div>
