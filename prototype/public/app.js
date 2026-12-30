@@ -644,7 +644,7 @@ function renderOverview() {
       <div class="stat">
         <div class="stat-top">
           <div class="stat-kicker">Next Class</div>
-          <span class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span>
+          <span class="stat-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span>
         </div>
         <div class="stat-value">${nextClass ? esc(nextClass.entry.subject_name) : 'No more classes'}</div>
         <div class="stat-meta">${nextClass ? `${esc(nextClass.label)} · <span class="mono">${esc(nextClass.entry.start_time)}</span>` : 'Done for today'}</div>
@@ -652,7 +652,7 @@ function renderOverview() {
       <div class="stat" style="cursor:pointer" id="jump-due48">
         <div class="stat-top">
           <div class="stat-kicker">Active Assignments</div>
-          <span class="stat-icon warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 2.5 2.5L16 9"/></svg></span>
+          <span class="stat-icon warn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 2.5 2.5L16 9"/></svg></span>
         </div>
         <div class="stat-value">${activeAssignments.length} ${activeAssignments.length === 1 ? 'assignment' : 'assignments'}</div>
         <div class="stat-meta">${due48.length ? `${due48.length} due within 48h · ${esc(due48[0].title)}` : activeAssignments.length ? esc(activeAssignments[0].title) : 'All caught up'}</div>
@@ -660,7 +660,7 @@ function renderOverview() {
       <div class="stat" style="cursor:pointer" id="jump-pinned">
         <div class="stat-top">
           <div class="stat-kicker">Latest Notice</div>
-          <span class="stat-icon ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l18-5v12L3 14v-3Z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg></span>
+          <span class="stat-icon ok"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l18-5v12L3 14v-3Z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg></span>
         </div>
         <div class="stat-value">${pinned ? esc(pinned.title) : 'None yet'}</div>
         <div class="stat-meta">${pinned ? `${esc(pinned.author_name)} · ${fmtDate(pinned.created_at)}` : 'No active notices'}</div>
