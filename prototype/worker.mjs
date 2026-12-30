@@ -738,6 +738,9 @@ export default {
         const targetRole = String(body.role || '').trim();
         const sectionId = body.section_id ? String(body.section_id).trim() : null;
         if (!isAllowedEmail(email, domain)) return json({ error: `Email must end with @${domain}.` }, 400);
+        if (email === user.email.toLowerCase()) {
+          return json({ error: 'You cannot change or demote your own role.' }, 400);
+        }
         if (!ROLE_RANKS[targetRole]) return json({ error: 'Invalid role.' }, 400);
         if (rankOf(user) <= rankOf(targetRole)) {
           return json({ error: 'You can only pre-approve or promote roles strictly below your own rank.' }, 403);
