@@ -559,13 +559,13 @@ function renderChrome() {
   if (adminMobBtn) adminMobBtn.hidden = !isStaff;
 
   const tabTitles = {
-    overview: 'Overview',
+    overview: 'Home',
     materials: 'Materials',
     assignments: 'Assignments',
     announcements: 'Announcements',
     timetable: 'Timetable',
     pages: 'Handbook',
-    admin: 'Registry & Admin',
+    admin: 'Admin',
   };
   if (crumbEl) crumbEl.textContent = tabTitles[currentTab] || 'Overview';
 
@@ -589,12 +589,11 @@ function renderChrome() {
 
   const scope =
     state.user.role === 'main_admin' || state.user.role === 'faculty'
-      ? 'Scope: Sections A, B, C'
+      ? 'Sections A, B & C'
       : state.user.section_id
-        ? `Scope: ${sectionShort(state.user.section_id)}`
-        : 'Scope: Pending section assignment';
-  const rank = state.user.rank ?? state.permissions?.rank ?? 0;
-  roleHintEl.textContent = `${state.user.email} · Rank ${rank} · ${ROLE_LABELS[state.user.role]} · ${scope}`;
+        ? sectionShort(state.user.section_id)
+        : 'VVITU';
+  roleHintEl.textContent = `${ROLE_LABELS[state.user.role]} · ${scope}`;
 }
 
 function sectionCheckboxes(name = 'section_ids') {
@@ -629,35 +628,51 @@ function renderOverview() {
   const recentMaterials = state.materials.slice(0, 4);
   const latestAnnouncements = state.announcements.slice(0, 4);
 
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const firstName = (state.user.name || 'there').split(' ')[0];
+
   appEl.innerHTML = `
-    <div class="page-header">
+    <div class="page-header" style="border-bottom:none;padding-bottom:8px;margin-bottom:20px">
       <div>
-        <h1 class="page-title">${esc(state.user.name)} <span class="tag tag-accent">Rank ${state.user.rank ?? ''}</span></h1>
+        <h1 class="page-title">${greeting}, ${esc(firstName)}</h1>
         <p class="page-subtitle">${ROLE_LABELS[state.user.role]} · ${sectionLabel}${state.user.roll_number ? ` · <span class="mono">${esc(state.user.roll_number)}</span>` : ''}</p>
       </div>
     </div>
 
     <div class="summary-row">
       <div class="stat">
-        <div class="stat-kicker">Next Class Today</div>
+        <div class="stat-top">
+          <div class="stat-kicker">Next Class</div>
+          <span class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span>
+        </div>
         <div class="stat-value">${nextClass ? esc(nextClass.entry.subject_name) : 'No more classes'}</div>
-        <div class="stat-meta">${nextClass ? `${esc(nextClass.label)} · <span class="mono">${esc(nextClass.entry.start_time)}</span>` : 'Enjoy your free time'}</div>
+        <div class="stat-meta">${nextClass ? `${esc(nextClass.label)} · <span class="mono">${esc(nextClass.entry.start_time)}</span>` : 'Done for today'}</div>
       </div>
       <div class="stat" style="cursor:pointer" id="jump-due48">
-        <div class="stat-kicker">Active Assignments</div>
+        <div class="stat-top">
+          <div class="stat-kicker">Active Assignments</div>
+          <span class="stat-icon warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 2.5 2.5L16 9"/></svg></span>
+        </div>
         <div class="stat-value">${activeAssignments.length} ${activeAssignments.length === 1 ? 'assignment' : 'assignments'}</div>
-        <div class="stat-meta">${due48.length ? `${due48.length} due within 48h · ${esc(due48[0].title)}` : activeAssignments.length ? esc(activeAssignments[0].title) : 'All caught up — view Assignments →'}</div>
+        <div class="stat-meta">${due48.length ? `${due48.length} due within 48h · ${esc(due48[0].title)}` : activeAssignments.length ? esc(activeAssignments[0].title) : 'All caught up'}</div>
       </div>
       <div class="stat" style="cursor:pointer" id="jump-pinned">
-        <div class="stat-kicker">Pinned Circular</div>
+        <div class="stat-top">
+          <div class="stat-kicker">Latest Notice</div>
+          <span class="stat-icon ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l18-5v12L3 14v-3Z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg></span>
+        </div>
         <div class="stat-value">${pinned ? esc(pinned.title) : 'None yet'}</div>
-        <div class="stat-meta">${pinned ? `${esc(pinned.author_name)} · ${fmtDate(pinned.created_at)}` : 'No active circulars'}</div>
+        <div class="stat-meta">${pinned ? `${esc(pinned.author_name)} · ${fmtDate(pinned.created_at)}` : 'No active notices'}</div>
       </div>
     </div>
 
     <div class="two-col">
       <section class="section">
-        <h2 class="section-heading">Recent Materials</h2>
+        <div class="section-head-row">
+          <h2 class="section-heading">Recent Materials</h2>
+          <button type="button" class="section-link" id="jump-mats">View all →</button>
+        </div>
         <div class="panel">
           ${
             recentMaterials.length
@@ -679,7 +694,10 @@ function renderOverview() {
       </section>
 
       <section class="section">
-        <h2 class="section-heading">Latest Announcements</h2>
+        <div class="section-head-row">
+          <h2 class="section-heading">Latest Announcements</h2>
+          <button type="button" class="section-link" id="jump-anns">View all →</button>
+        </div>
         <div class="panel">
           ${
             latestAnnouncements.length
@@ -708,6 +726,19 @@ function renderOverview() {
       </section>
     </div>
   `;
+
+  document.getElementById('jump-mats')?.addEventListener('click', () => {
+    currentTab = 'materials';
+    location.hash = 'materials';
+    renderChrome();
+    renderTab();
+  });
+  document.getElementById('jump-anns')?.addEventListener('click', () => {
+    currentTab = 'announcements';
+    location.hash = 'announcements';
+    renderChrome();
+    renderTab();
+  });
 
   document.getElementById('jump-due48')?.addEventListener('click', () => {
     currentTab = 'assignments';
