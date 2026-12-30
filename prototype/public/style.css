@@ -1,46 +1,46 @@
 :root {
-  --bg: #f8fafc;
+  --bg: #f4f5f7;
   --surface: #ffffff;
-  --border: #e2e8f0;
-  --border-strong: #cbd5e1;
-  --text: #0f172a;
-  --muted: #64748b;
-  --subtle: #f1f5f9;
-  --accent: #4f46e5;
-  --accent-hover: #4338ca;
-  --accent-soft: #eef2ff;
+  --border: #e5e7eb;
+  --border-strong: #d1d5db;
+  --text: #111827;
+  --muted: #6b7280;
+  --subtle: #f3f4f6;
+  --accent: #111827;
+  --accent-hover: #1f2937;
+  --accent-soft: #f3f4f6;
   --accent-text: #ffffff;
-  --link: #4f46e5;
-  --ok: #059669;
+  --link: #1d4ed8;
+  --ok: #047857;
   --ok-soft: #ecfdf5;
   --ok-border: #a7f3d0;
-  --warn: #d97706;
+  --warn: #b45309;
   --warn-soft: #fffbeb;
   --warn-border: #fde68a;
-  --danger: #e11d48;
+  --danger: #be123c;
   --danger-soft: #fff1f2;
   --danger-border: #fecdd3;
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-md: 0 6px 20px rgba(15, 23, 42, 0.08);
-  --radius: 10px;
+  --shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.04);
+  --shadow-md: 0 6px 18px rgba(17, 24, 39, 0.08);
+  --radius: 8px;
   --radius-sm: 6px;
   --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --topbar-bg: rgba(248, 250, 252, 0.88);
+  --topbar-bg: rgba(255, 255, 255, 0.94);
 }
 
 [data-theme="dark"] {
-  --bg: #0b0f19;
-  --surface: #111827;
-  --border: #1e293b;
-  --border-strong: #334155;
-  --text: #f1f5f9;
-  --muted: #94a3b8;
-  --subtle: #1e293b;
-  --accent: #6366f1;
-  --accent-hover: #818cf8;
-  --accent-soft: rgba(99, 102, 241, 0.14);
-  --accent-text: #ffffff;
-  --link: #818cf8;
+  --bg: #0f1115;
+  --surface: #161920;
+  --border: #252a34;
+  --border-strong: #374151;
+  --text: #f3f4f6;
+  --muted: #9ca3af;
+  --subtle: #1f242e;
+  --accent: #f3f4f6;
+  --accent-hover: #e5e7eb;
+  --accent-soft: #1f242e;
+  --accent-text: #111827;
+  --link: #60a5fa;
   --ok: #34d399;
   --ok-soft: rgba(16, 185, 129, 0.14);
   --ok-border: rgba(52, 211, 153, 0.3);
@@ -51,8 +51,8 @@
   --danger-soft: rgba(225, 29, 72, 0.14);
   --danger-border: rgba(251, 113, 133, 0.3);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.4);
-  --topbar-bg: rgba(11, 15, 25, 0.88);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45);
+  --topbar-bg: rgba(22, 25, 32, 0.94);
 }
 
 * {
@@ -125,15 +125,15 @@ a:hover {
 }
 
 .brand-mark {
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-text);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
 }
 
@@ -255,7 +255,7 @@ a:hover {
   height: 24px;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-text);
   font-size: 11px;
   font-weight: 600;
   display: inline-flex;
@@ -600,25 +600,46 @@ a:hover {
 .pill.active {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--accent-text);
 }
 
 /* Buttons */
 .btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
   font: inherit;
   font-size: 13px;
   font-weight: 500;
-  padding: 7px 13px;
+  padding: 8px 14px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--text);
   cursor: pointer;
   box-shadow: var(--shadow-sm);
-  transition: transform 280ms var(--spring), background 150ms ease, border-color 150ms ease;
+  transition: transform 240ms var(--spring), background 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.btn:disabled {
+  opacity: 0.72;
+  cursor: wait;
+  transform: none;
+}
+
+.btn-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: btnSpin 0.65s linear infinite;
+}
+
+@keyframes btnSpin {
+  to { transform: rotate(360deg); }
 }
 
 .btn:hover {

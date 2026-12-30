@@ -278,7 +278,7 @@ function renderAuthGate(mode = 'login', banner = null) {
                     </div>
                   </div>
                 </div>
-                <button class="btn btn-primary" type="submit" style="margin-top:4px">Create account</button>
+                <button id="su-submit-btn" class="btn btn-primary" type="submit" style="margin-top:4px;width:100%">Create account</button>
               </form>`
             : `<form id="sb-login-form" class="form" style="padding:0" method="post" action="/api/auth/login" autocomplete="on">
                 <div class="field">
@@ -292,7 +292,7 @@ function renderAuthGate(mode = 'login', banner = null) {
                     <button type="button" class="pw-toggle" data-peek="sb-password" aria-label="Show password">${EYE_ICON}</button>
                   </div>
                 </div>
-                <button class="btn btn-primary" type="submit" style="margin-top:4px">Sign in</button>
+                <button id="sb-submit-btn" class="btn btn-primary" type="submit" style="margin-top:4px;width:100%">Sign in</button>
               </form>`
         }
       </div>
@@ -317,6 +317,11 @@ function renderAuthGate(mode = 'login', banner = null) {
   if (loginForm) {
     loginForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const btn = document.getElementById('sb-submit-btn');
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span><span>Signing in…</span>';
+      }
       const fd = new FormData(loginForm);
       try {
         await api('/api/auth/login', {
@@ -369,6 +374,11 @@ function renderAuthGate(mode = 'login', banner = null) {
       }
       if (password !== confirm) {
         return renderAuthGate('signup', { ok: false, text: 'Passwords do not match.' });
+      }
+      const suBtn = document.getElementById('su-submit-btn');
+      if (suBtn) {
+        suBtn.disabled = true;
+        suBtn.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span><span>Creating account…</span>';
       }
       try {
         await api('/api/auth/signup', {
