@@ -1,0 +1,1075 @@
+let state = null;
+let currentTab = (location.hash || '#overview').slice(1);
+let materialSubjectFilter = 'all';
+let timetableSectionFilter = null;
+
+const ROLE_LABELS = {
+  student: 'Student',
+  cr_admin: 'CR Admin',
+  faculty: 'Faculty',
+  main_admin: 'Main Admin',
+};
+
+const appEl = document.getElementById('app');
+const navEl = document.getElementById('nav');
+const signoutBtn = document.getElementById('signout-btn');
+const roleHintEl = document.getElementById('role-hint');
+const toastEl = document.getElementById('toast');
+
+function defaultTabForRole(role) {
+  if (role === 'main_admin') return 'pages';
+  if (role === 'faculty') return 'materials';
+  if (role === 'cr_admin') return 'announcements';
+  return 'overview';
+}
+
+function esc(str) {
+  return String(str ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function safeUrl(raw) {
+  try {
+    const u = new URL(String(raw ?? ''));
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : '#';
+  } catch {
+    return '#';
+  }
+}
+
+function sectionShort(id) {
+  return id.replace('sec-', 'Sec ').toUpperCase();
+}
+
+function fmtDate(iso) {
+  const d = new Date(iso);
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+}
+
+function fmtRelative(iso) {
+  const days = Math.ceil((new Date(iso).getTime() - Date.now()) / 86400_000);
+  if (days < 0) return `Overdue (${fmtDate(iso)})`;
+  if (days === 0) return 'Due today';
+  if (days === 1) return 'Due tomorrow';
+  return `Due in ${days} days · ${fmtDate(iso)}`;
+}
+
+let toastTimer;
+function showToast(msg, isError = false) {
+  toastEl.textContent = msg;
+  toastEl.className = isError ? 'toast error' : 'toast';
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (toastEl.hidden = true), 2800);
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+const EYE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>`;
+const EYE_OFF_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.8 5.2A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1"/><path d="M6.6 6.6C4.1 8.3 2 12 2 12s3.5 7 10 7a10.4 10.4 0 0 0 4.3-.9"/><line x1="2" y1="2" x2="22" y2="22"/></svg>`;
+
+function renderAuthGate(mode = 'login', banner = null) {
+  navEl.hidden = true;
+  signoutBtn.hidden = true;
+  roleHintEl.textContent = 'Academic Portal';
+  const isSignup = mode === 'signup';
+
+  const bannerHtml = banner
+    ? `<div style="margin-bottom:14px;padding:9px 11px;border-radius:6px;font-size:12.5px;border:1px solid ${banner.ok ? '#bbf7d0' : '#fecaca'};background:${banner.ok ? '#f0fdf4' : '#fef2f2'};color:${banner.ok ? '#15803d' : '#b91c1c'}">${esc(banner.text)}</div>`
+    : '';
+
+  appEl.innerHTML = `
+    <div style="max-width:420px;margin:52px auto">
+      <div class="panel" style="padding:26px">
+        <h1 class="page-title" style="margin-bottom:4px">ClassHub</h1>
+        <p class="page-subtitle" style="margin-bottom:18px">Academic workspace for <strong>@vvitu.ac.in</strong> accounts.</p>
+
+        <div style="display:flex;gap:4px;padding:4px;background:var(--subtle);border:1px solid var(--border);border-radius:6px;margin-bottom:18px">
+          <button type="button" id="tab-login" class="nav-link ${!isSignup ? 'active' : ''}" style="flex:1;background:${!isSignup ? 'var(--surface)' : 'transparent'};border:${!isSignup ? '1px solid var(--border)' : '1px solid transparent'}">Sign in</button>
+          <button type="button" id="tab-signup" class="nav-link ${isSignup ? 'active' : ''}" style="flex:1;background:${isSignup ? 'var(--surface)' : 'transparent'};border:${isSignup ? '1px solid var(--border)' : '1px solid transparent'}">Create account</button>
+        </div>
+
+        ${bannerHtml}
+
+        ${
+          isSignup
+            ? `<form id="sb-signup-form" class="form" style="padding:0">
+                <div class="field">
+                  <label for="su-name">Full name</label>
+                  <input id="su-name" class="input" name="name" placeholder="Enter your full name" autocomplete="name" required />
+                </div>
+                <div class="field">
+                  <label for="su-email">College email</label>
+                  <input id="su-email" class="input" name="email" type="email" placeholder="rollnumber@vvitu.ac.in" autocomplete="email" required />
+                  <span id="roll-preview" class="item-meta" style="margin-top:2px">Must end with @vvitu.ac.in</span>
+                </div>
+                <div class="field">
+                  <label for="su-section">Section</label>
+                  <select id="su-section" class="select" name="section_slug" required>
+                    <option value="">Loading sections...</option>
+                  </select>
+                </div>
+                <div class="form-row">
+                  <div class="field">
+                    <label for="su-password">Password</label>
+                    <div class="pw-wrap">
+                      <input id="su-password" class="input" name="password" type="password" placeholder="Min 6 chars" minlength="6" autocomplete="new-password" required />
+                      <button type="button" class="pw-toggle" data-peek="su-password" aria-label="Show password">${EYE_ICON}</button>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="su-confirm">Confirm</label>
+                    <div class="pw-wrap">
+                      <input id="su-confirm" class="input" name="confirm" type="password" placeholder="Repeat password" minlength="6" autocomplete="new-password" required />
+                      <button type="button" class="pw-toggle" data-peek="su-confirm" aria-label="Show password">${EYE_ICON}</button>
+                    </div>
+                  </div>
+                </div>
+                <button class="btn btn-primary" type="submit" style="margin-top:4px">Create account</button>
+              </form>`
+            : `<form id="sb-login-form" class="form" style="padding:0">
+                <div class="field">
+                  <label for="sb-email">College email</label>
+                  <input id="sb-email" class="input" name="email" type="email" placeholder="rollnumber@vvitu.ac.in" autocomplete="email" required />
+                </div>
+                <div class="field">
+                  <label for="sb-password">Password</label>
+                  <div class="pw-wrap">
+                    <input id="sb-password" class="input" name="password" type="password" placeholder="••••••••" minlength="6" autocomplete="current-password" required />
+                    <button type="button" class="pw-toggle" data-peek="sb-password" aria-label="Show password">${EYE_ICON}</button>
+                  </div>
+                </div>
+                <button class="btn btn-primary" type="submit" style="margin-top:4px">Sign in</button>
+              </form>`
+        }
+      </div>
+    </div>
+  `;
+
+  document.getElementById('tab-login').addEventListener('click', () => renderAuthGate('login'));
+  document.getElementById('tab-signup').addEventListener('click', () => renderAuthGate('signup'));
+
+  appEl.querySelectorAll('[data-peek]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const input = document.getElementById(btn.dataset.peek);
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.innerHTML = show ? EYE_OFF_ICON : EYE_ICON;
+      btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    });
+  });
+
+  const loginForm = document.getElementById('sb-login-form');
+  if (loginForm) {
+    loginForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(loginForm);
+      try {
+        await api('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({ email: fd.get('email'), password: fd.get('password') }),
+        });
+        await refresh(true);
+      } catch (err) {
+        renderAuthGate('login', { ok: false, text: err.message });
+      }
+    });
+  }
+
+  const signupForm = document.getElementById('sb-signup-form');
+  if (signupForm) {
+    const secSelect = document.getElementById('su-section');
+    api('/api/config')
+      .then((cfg) => {
+        const list = cfg.sections || [];
+        secSelect.innerHTML = list.length
+          ? list.map((s) => `<option value="${esc(s.slug)}">${esc(s.name)}</option>`).join('')
+          : `<option value="">No sections configured</option>`;
+      })
+      .catch(() => {
+        secSelect.innerHTML = `<option value="">Unable to load sections</option>`;
+      });
+
+    const emailInput = document.getElementById('su-email');
+    const preview = document.getElementById('roll-preview');
+    emailInput.addEventListener('input', () => {
+      const val = emailInput.value.trim();
+      const at = val.indexOf('@');
+      if (val.toLowerCase().endsWith('@vvitu.ac.in') && at > 0) {
+        preview.textContent = `Roll number detected: ${val.slice(0, at).toUpperCase()}`;
+        preview.style.color = 'var(--ok)';
+      } else {
+        preview.textContent = 'Must end with @vvitu.ac.in';
+        preview.style.color = 'var(--muted)';
+      }
+    });
+
+    signupForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(signupForm);
+      const email = String(fd.get('email') || '').trim();
+      const password = String(fd.get('password') || '');
+      const confirm = String(fd.get('confirm') || '');
+      if (!email.toLowerCase().endsWith('@vvitu.ac.in')) {
+        return renderAuthGate('signup', { ok: false, text: 'Only @vvitu.ac.in email addresses are allowed.' });
+      }
+      if (password !== confirm) {
+        return renderAuthGate('signup', { ok: false, text: 'Passwords do not match.' });
+      }
+      try {
+        await api('/api/auth/signup', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: fd.get('name'),
+            email,
+            section_slug: fd.get('section_slug'),
+            password,
+          }),
+        });
+        renderAuthGate('login', {
+          ok: true,
+          text: 'Account created! Check your @vvitu.ac.in inbox to verify your email, then sign in.',
+        });
+      } catch (err) {
+        renderAuthGate('signup', { ok: false, text: err.message });
+      }
+    });
+  }
+}
+
+async function refresh(routeByRole = false) {
+  const qs = timetableSectionFilter ? `?timetable_section=${encodeURIComponent(timetableSectionFilter)}` : '';
+  try {
+    state = await api(`/api/state${qs}`);
+    navEl.hidden = false;
+    signoutBtn.hidden = false;
+    if (routeByRole || !location.hash) {
+      currentTab = defaultTabForRole(state.user.role);
+      location.hash = currentTab;
+    }
+    renderChrome();
+    renderTab();
+  } catch (err) {
+    if (String(err.message).toLowerCase().includes('authentication required')) {
+      renderAuthGate();
+      return;
+    }
+    throw err;
+  }
+}
+
+function renderChrome() {
+  document.querySelectorAll('.nav-link').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === currentTab);
+  });
+
+  const scope =
+    state.user.role === 'main_admin' || state.user.role === 'faculty'
+      ? 'Scope: Sections A, B, C'
+      : state.user.section_id
+        ? `Scope: ${sectionShort(state.user.section_id)}`
+        : 'Scope: Pending section assignment';
+  const rank = state.user.rank ?? state.permissions?.rank ?? 0;
+  roleHintEl.textContent = `${state.user.email} · Rank ${rank} · ${ROLE_LABELS[state.user.role]} · ${scope}`;
+}
+
+function sectionCheckboxes(name = 'section_ids') {
+  const allowed =
+    state.user.role === 'cr_admin'
+      ? state.sections.filter((s) => s.id === state.user.section_id)
+      : state.sections;
+
+  return allowed
+    .map(
+      (s) =>
+        `<label class="check"><input type="checkbox" name="${name}" value="${esc(s.id)}" checked /> ${sectionShort(s.id)}</label>`
+    )
+    .join('');
+}
+
+function mySubjects() {
+  if (state.user.role === 'main_admin') return state.subjects;
+  if (state.user.role === 'faculty') return state.subjects.filter((s) => s.faculty_id === state.user.id);
+  return [];
+}
+
+function renderOverview() {
+  const pendingCount = state.assignments.filter((a) =>
+    state.user.role === 'student' || state.user.role === 'cr_admin' ? !a.my_submission : true
+  ).length;
+  const sectionLabel = state.user.section_id ? `Section ${state.user.section_id.replace('sec-', '').toUpperCase()}` : 'All sections';
+
+  const latestAnnouncements = state.announcements.slice(0, 3);
+  const upcomingAssignments = state.assignments.slice(0, 3);
+
+  appEl.innerHTML = `
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">${esc(state.user.name)} <span class="tag tag-rank">Rank ${state.user.rank ?? ''}</span></h1>
+        <p class="page-subtitle">${ROLE_LABELS[state.user.role]} · ${sectionLabel}${state.user.roll_number ? ` · ${esc(state.user.roll_number)}` : ''}</p>
+      </div>
+    </div>
+
+    <div class="summary-row">
+      <div class="stat">
+        <div class="stat-value">${state.materials.length}</div>
+        <div class="stat-label">Shared materials</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value">${pendingCount}</div>
+        <div class="stat-label">${state.user.role === 'faculty' || state.user.role === 'main_admin' ? 'Active assignments' : 'Pending assignments'}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value">${state.announcements.length}</div>
+        <div class="stat-label">Announcements</div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <section class="section">
+        <h2 class="section-heading">Recent Announcements</h2>
+        <div class="panel">
+          ${
+            latestAnnouncements.length
+              ? `<ul class="list">${latestAnnouncements
+                  .map(
+                    (a) => `
+                <li class="list-item">
+                  <div class="item-top">
+                    <h3 class="item-title">${esc(a.title)}</h3>
+                    <span class="mono" style="font-size:12px">${fmtDate(a.created_at)}</span>
+                  </div>
+                  <p class="item-body">${esc(a.body)}</p>
+                  <div class="item-meta">${esc(a.author_name)} · ${a.section_ids.map(sectionShort).join(', ')}</div>
+                </li>`
+                  )
+                  .join('')}</ul>`
+              : `<div class="empty">No announcements yet.</div>`
+          }
+        </div>
+      </section>
+
+      <section class="section">
+        <h2 class="section-heading">Upcoming Deadlines</h2>
+        <div class="panel">
+          ${
+            upcomingAssignments.length
+              ? `<ul class="list">${upcomingAssignments
+                  .map(
+                    (a) => `
+                <li class="list-item">
+                  <div class="item-top">
+                    <h3 class="item-title">${esc(a.title)}</h3>
+                    ${
+                      a.my_submission
+                        ? `<span class="tag tag-ok">${a.my_submission.marks !== null ? `${a.my_submission.marks}/${a.max_marks}` : 'Submitted'}</span>`
+                        : `<span class="tag">${a.max_marks} pts</span>`
+                    }
+                  </div>
+                  <div class="item-meta">${esc(a.subject_code)} · ${fmtRelative(a.due_at)}</div>
+                </li>`
+                  )
+                  .join('')}</ul>`
+              : `<div class="empty">No upcoming assignments.</div>`
+          }
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function renderMaterials() {
+  const manageable = mySubjects();
+  const visible =
+    materialSubjectFilter === 'all'
+      ? state.materials
+      : state.materials.filter((m) => m.subject_id === materialSubjectFilter);
+
+  appEl.innerHTML = `
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Materials</h1>
+        <p class="page-subtitle">Course notes, slides, and references shared across target sections.</p>
+      </div>
+    </div>
+
+    ${
+      manageable.length
+        ? `<details class="composer">
+            <summary>Publish material</summary>
+            <form class="form" id="material-form">
+              <div class="form-row">
+                <div class="field">
+                  <label for="mat-subject">Subject</label>
+                  <select id="mat-subject" class="select" name="subject_id" required>
+                    ${manageable.map((s) => `<option value="${esc(s.id)}">${esc(s.code)} — ${esc(s.name)}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="mat-kind">Kind</label>
+                  <select id="mat-kind" class="select" name="kind">
+                    <option value="slides">Slides</option>
+                    <option value="notes">Notes</option>
+                    <option value="pdf">PDF</option>
+                    <option value="link">Link</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="mat-title">Title</label>
+                <input id="mat-title" class="input" name="title" placeholder="e.g. Unit 3 — Decision Trees" required />
+              </div>
+              <div class="field">
+                <label for="mat-url">URL</label>
+                <input id="mat-url" class="input" name="url" type="url" placeholder="https://..." required />
+              </div>
+              <div class="field">
+                <label>Target sections</label>
+                <div class="checks">${sectionCheckboxes()}</div>
+              </div>
+              <div><button class="btn btn-primary" type="submit">Publish</button></div>
+            </form>
+          </details>`
+        : ''
+    }
+
+    <div class="filter-bar">
+      <button class="pill ${materialSubjectFilter === 'all' ? 'active' : ''}" data-sub="all">All subjects</button>
+      ${state.subjects
+        .map(
+          (s) =>
+            `<button class="pill ${materialSubjectFilter === s.id ? 'active' : ''}" data-sub="${esc(s.id)}">${esc(s.code)}</button>`
+        )
+        .join('')}
+    </div>
+
+    <div class="panel">
+      ${
+        visible.length
+          ? `<ul class="list">${visible
+              .map(
+                (m) => `
+            <li class="list-item">
+              <div class="item-top">
+                <h3 class="item-title"><a href="${esc(safeUrl(m.url))}" target="_blank" rel="noreferrer">${esc(m.title)}</a></h3>
+                <div class="tags">
+                  <span class="tag">${esc(m.kind)}</span>
+                  ${m.can_delete ? `<button class="btn-ghost-danger" data-del-material="${esc(m.id)}">Remove</button>` : ''}
+                </div>
+              </div>
+              <div class="item-meta">${esc(m.subject_code)} · ${esc(m.subject_name)} · ${m.section_ids.map(sectionShort).join(', ')} · ${esc(m.uploaded_by_name)}</div>
+            </li>`
+              )
+              .join('')}</ul>`
+          : `<div class="empty">No materials match this filter.</div>`
+      }
+    </div>
+  `;
+
+  appEl.querySelectorAll('[data-sub]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      materialSubjectFilter = btn.dataset.sub;
+      renderMaterials();
+    })
+  );
+
+  appEl.querySelectorAll('[data-del-material]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      try {
+        await api(`/api/materials/${btn.dataset.delMaterial}`, { method: 'DELETE' });
+        showToast('Material removed');
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    })
+  );
+
+  const form = document.getElementById('material-form');
+  if (form) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      try {
+        await api('/api/materials', {
+          method: 'POST',
+          body: JSON.stringify({
+            subject_id: fd.get('subject_id'),
+            kind: fd.get('kind'),
+            title: fd.get('title'),
+            url: fd.get('url'),
+            section_ids: fd.getAll('section_ids'),
+          }),
+        });
+        showToast('Material published');
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
+}
+
+function renderAnnouncements() {
+  const canPost = state.user.role !== 'student';
+
+  appEl.innerHTML = `
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Announcements</h1>
+        <p class="page-subtitle">Section-scoped notices from faculty, CR admins, and administration.</p>
+      </div>
+    </div>
+
+    ${
+      canPost
+        ? `<details class="composer">
+            <summary>Post announcement</summary>
+            <form class="form" id="ann-form">
+              <div class="field">
+                <label for="ann-title">Title</label>
+                <input id="ann-title" class="input" name="title" placeholder="Short, clear headline" required />
+              </div>
+              <div class="field">
+                <label for="ann-body">Message</label>
+                <textarea id="ann-body" class="textarea" name="body" placeholder="Write the notice details..." required></textarea>
+              </div>
+              <div class="field">
+                <label>Target sections</label>
+                <div class="checks">${sectionCheckboxes()}</div>
+              </div>
+              <div><button class="btn btn-primary" type="submit">Post notice</button></div>
+            </form>
+          </details>`
+        : ''
+    }
+
+    <div class="panel">
+      ${
+        state.announcements.length
+          ? `<ul class="list">${state.announcements
+              .map(
+                (a) => `
+            <li class="list-item">
+              <div class="item-top">
+                <h3 class="item-title">${esc(a.title)}</h3>
+                <div class="tags">
+                  ${a.section_ids.map((s) => `<span class="tag">${sectionShort(s)}</span>`).join('')}
+                  ${a.can_delete ? `<button class="btn-ghost-danger" data-del-ann="${esc(a.id)}">Remove</button>` : ''}
+                </div>
+              </div>
+              <p class="item-body">${esc(a.body)}</p>
+              <div class="item-meta">${esc(a.author_name)} (${ROLE_LABELS[a.author_role]}) · ${fmtDate(a.created_at)}</div>
+            </li>`
+              )
+              .join('')}</ul>`
+          : `<div class="empty">No announcements for your section.</div>`
+      }
+    </div>
+  `;
+
+  appEl.querySelectorAll('[data-del-ann]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      try {
+        await api(`/api/announcements/${btn.dataset.delAnn}`, { method: 'DELETE' });
+        showToast('Announcement removed');
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    })
+  );
+
+  const form = document.getElementById('ann-form');
+  if (form) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      try {
+        await api('/api/announcements', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: fd.get('title'),
+            body: fd.get('body'),
+            section_ids: fd.getAll('section_ids'),
+          }),
+        });
+        showToast('Announcement posted');
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
+}
+
+function renderAssignments() {
+  const manageable = mySubjects();
+  const isStudentLike = state.user.role === 'student' || state.user.role === 'cr_admin';
+  const defaultDue = new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10);
+
+  appEl.innerHTML = `
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Assignments</h1>
+        <p class="page-subtitle">Coursework, student submissions, and faculty grading in one place.</p>
+      </div>
+    </div>
+
+    ${
+      manageable.length
+        ? `<details class="composer">
+            <summary>Create assignment</summary>
+            <form class="form" id="asg-form">
+              <div class="form-row">
+                <div class="field">
+                  <label for="asg-subject">Subject</label>
+                  <select id="asg-subject" class="select" name="subject_id" required>
+                    ${manageable.map((s) => `<option value="${esc(s.id)}">${esc(s.code)} — ${esc(s.name)}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="asg-due">Due date</label>
+                  <input id="asg-due" class="input" type="date" name="due_at" value="${defaultDue}" required />
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="field">
+                  <label for="asg-title">Title</label>
+                  <input id="asg-title" class="input" name="title" placeholder="e.g. SQL Normalization Exercise" required />
+                </div>
+                <div class="field">
+                  <label for="asg-marks">Max marks</label>
+                  <input id="asg-marks" class="input" type="number" name="max_marks" value="20" min="1" max="1000" required />
+                </div>
+              </div>
+              <div class="field">
+                <label for="asg-instructions">Instructions</label>
+                <textarea id="asg-instructions" class="textarea" name="instructions" placeholder="Describe what students should submit..." required></textarea>
+              </div>
+              <div class="field">
+                <label>Target sections</label>
+                <div class="checks">${sectionCheckboxes()}</div>
+              </div>
+              <div><button class="btn btn-primary" type="submit">Create assignment</button></div>
+            </form>
+          </details>`
+        : ''
+    }
+
+    <div class="panel">
+      ${
+        state.assignments.length
+          ? `<ul class="list">${state.assignments
+              .map(
+                (a) => `
+            <li class="list-item">
+              <div class="item-top">
+                <h3 class="item-title">${esc(a.title)}</h3>
+                <div class="tags">
+                  <span class="tag">${a.max_marks} pts</span>
+                  <span class="tag">${esc(a.subject_code)}</span>
+                </div>
+              </div>
+              <div class="item-meta">${fmtRelative(a.due_at)} · ${a.section_ids.map(sectionShort).join(', ')}</div>
+              <p class="item-body">${esc(a.instructions)}</p>
+
+              ${
+                isStudentLike
+                  ? `<div class="submission-box">
+                      ${
+                        a.my_submission
+                          ? `<div class="item-top">
+                              <strong style="font-size:12.5px">Your submission</strong>
+                              ${
+                                a.my_submission.marks !== null
+                                  ? `<span class="tag tag-ok">Graded: ${a.my_submission.marks} / ${a.max_marks}</span>`
+                                  : `<span class="tag tag-warn">Pending review</span>`
+                              }
+                            </div>
+                            <p class="item-body">${esc(a.my_submission.answer_text)}</p>
+                            ${a.my_submission.feedback ? `<div class="item-meta">Feedback: ${esc(a.my_submission.feedback)}</div>` : ''}`
+                          : `<form class="submit-form" data-asg-id="${esc(a.id)}">
+                              <div class="field">
+                                <label>Write your response</label>
+                                <textarea class="textarea" name="answer_text" placeholder="Type your answer here..." required></textarea>
+                              </div>
+                              <div style="margin-top:8px"><button class="btn btn-primary" type="submit">Submit response</button></div>
+                            </form>`
+                      }
+                    </div>`
+                  : ''
+              }
+
+              ${
+                a.can_grade
+                  ? `<div class="submission-box">
+                      <div style="font-size:12px;font-weight:600;color:#52525b;margin-bottom:6px">
+                        Submissions (${a.submissions.length})
+                      </div>
+                      ${
+                        a.submissions.length
+                          ? a.submissions
+                              .map(
+                                (s) => `
+                            <div style="padding:10px 0;border-top:1px solid var(--border)">
+                              <div class="item-top">
+                                <strong style="font-size:13px">${esc(s.student_name)} <span class="mono" style="font-weight:400">${esc(s.roll_number || '')} · ${sectionShort(s.section_id)}</span></strong>
+                                ${
+                                  s.marks !== null
+                                    ? `<span class="tag tag-ok">${s.marks} / ${a.max_marks}</span>`
+                                    : `<span class="tag tag-warn">Ungraded</span>`
+                                }
+                              </div>
+                              <p class="item-body">${esc(s.answer_text)}</p>
+                              <form class="grade-form" data-sub-id="${esc(s.id)}">
+                                <div class="field">
+                                  <label for="fb-${esc(s.id)}">Feedback</label>
+                                  <textarea id="fb-${esc(s.id)}" class="textarea" style="min-height:56px" name="feedback" placeholder="Brief feedback...">${esc(s.feedback || '')}</textarea>
+                                </div>
+                                <div class="grade-controls">
+                                  <div class="marks-group">
+                                    <label for="mk-${esc(s.id)}">Marks</label>
+                                    <input id="mk-${esc(s.id)}" class="input input-marks" type="number" name="marks" min="0" max="${a.max_marks}" value="${s.marks ?? ''}" required />
+                                    <span>/ ${a.max_marks}</span>
+                                  </div>
+                                  <button class="btn btn-primary" type="submit">Save grade</button>
+                                </div>
+                              </form>
+                            </div>`
+                              )
+                              .join('')
+                          : `<div class="item-meta">No submissions yet.</div>`
+                      }
+                    </div>`
+                  : ''
+              }
+            </li>`
+              )
+              .join('')}</ul>`
+          : `<div class="empty">No assignments available.</div>`
+      }
+    </div>
+  `;
+
+  const asgForm = document.getElementById('asg-form');
+  if (asgForm) {
+    asgForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(asgForm);
+      try {
+        await api('/api/assignments', {
+          method: 'POST',
+          body: JSON.stringify({
+            subject_id: fd.get('subject_id'),
+            title: fd.get('title'),
+            instructions: fd.get('instructions'),
+            max_marks: Number(fd.get('max_marks')),
+            due_at: fd.get('due_at'),
+            section_ids: fd.getAll('section_ids'),
+          }),
+        });
+        showToast('Assignment created');
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
+
+  appEl.querySelectorAll('.submit-form').forEach((form) =>
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      try {
+        await api(`/api/assignments/${form.dataset.asgId}/submit`, {
+          method: 'POST',
+          body: JSON.stringify({ answer_text: fd.get('answer_text') }),
+        });
+        showToast('Submission saved');
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    })
+  );
+
+  appEl.querySelectorAll('.grade-form').forEach((form) =>
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      try {
+        await api(`/api/submissions/${form.dataset.subId}/grade`, {
+          method: 'POST',
+          body: JSON.stringify({
+            marks: Number(fd.get('marks')),
+            feedback: fd.get('feedback'),
+          }),
+        });
+        showToast('Grade saved');
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    })
+  );
+}
+
+function renderTimetable() {
+  const sec = state.sections.find((s) => s.id === state.timetable_section_id);
+  const canSwitchSection = state.user.role === 'main_admin' || state.user.role === 'faculty';
+  appEl.innerHTML = `
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Timetable</h1>
+        <p class="page-subtitle">${esc(sec ? `${sec.name} · ${sec.semester}` : '')}</p>
+      </div>
+      ${
+        canSwitchSection
+          ? `<div class="filter-bar" style="margin:0">
+              ${state.sections
+                .map(
+                  (s) =>
+                    `<button class="pill ${state.timetable_section_id === s.id ? 'active' : ''}" data-tt-sec="${esc(s.id)}">${sectionShort(s.id)}</button>`
+                )
+                .join('')}
+            </div>`
+          : ''
+      }
+    </div>
+
+    ${
+      state.timetable.length
+        ? `<div class="table-wrap"><table class="tt">
+            <thead>
+              <tr>
+                <th>Day</th>
+                <th>Time</th>
+                <th>Subject</th>
+                <th>Faculty</th>
+                <th>Room</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${state.timetable
+                .map(
+                  (t) => `
+                <tr>
+                  <td><strong>${esc(t.day)}</strong></td>
+                  <td class="mono">${esc(t.start_time)} – ${esc(t.end_time)}</td>
+                  <td>${esc(t.subject_name)} <span class="mono">(${esc(t.subject_code)})</span></td>
+                  <td>${esc(t.faculty_name)}</td>
+                  <td class="mono">${esc(t.room)}</td>
+                </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table></div>`
+        : `<div class="panel empty">No timetable entries for this section yet.</div>`
+    }
+  `;
+
+  appEl.querySelectorAll('[data-tt-sec]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      timetableSectionFilter = btn.dataset.ttSec;
+      await refresh();
+    })
+  );
+}
+
+function renderPages() {
+  const canEdit = state.user.role !== 'student';
+  const st = state.stack || {};
+
+  appEl.innerHTML = `
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Pages &amp; Stack</h1>
+        <p class="page-subtitle">Course handbook pages (CMS) and active cloud service wiring.</p>
+      </div>
+    </div>
+
+    <div class="stack-grid">
+      <div class="stack-card"><div class="stack-label">Auth / OAuth</div><div class="stack-value">${esc(st.auth === 'supabase' ? 'supabase' : 'scrypt + HMAC')}</div></div>
+      <div class="stack-card"><div class="stack-label">Database</div><div class="stack-value">${esc(st.db || 'sqlite')}</div></div>
+      <div class="stack-card"><div class="stack-label">Storage</div><div class="stack-value">${esc(st.storage || 'url-links')}</div></div>
+      <div class="stack-card"><div class="stack-label">CDN / CDS</div><div class="stack-value">${esc(st.cdn || 'not-set')}</div></div>
+      <div class="stack-card"><div class="stack-label">CMS</div><div class="stack-value">${esc(st.cms || 'sqlite-pages')}</div></div>
+    </div>
+
+    <section class="section">
+      <h2 class="section-heading">Rank Hierarchy &amp; Permissions</h2>
+      <div class="table-wrap">
+        <table class="tt">
+          <thead>
+            <tr>
+              <th>Rank</th>
+              <th>Role</th>
+              <th>Scope</th>
+              <th>Capabilities</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${(state.role_meta || [])
+              .map(
+                (r) => `
+              <tr class="${r.role === state.user.role ? 'row-active' : ''}">
+                <td class="mono"><strong>${r.rank}</strong></td>
+                <td><strong>${esc(r.label)}</strong>${r.role === state.user.role ? ' <span class="tag tag-ok">You</span>' : ''}</td>
+                <td>${esc(r.scope)}</td>
+                <td style="color:#3f3f46">${esc(r.capabilities)}</td>
+              </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    ${
+      canEdit
+        ? `<details class="composer">
+            <summary>New CMS page</summary>
+            <form class="form" id="cms-form">
+              <div class="form-row">
+                <div class="field">
+                  <label for="cms-title">Title</label>
+                  <input id="cms-title" class="input" name="title" placeholder="e.g. Exam Guidelines" required />
+                </div>
+                <div class="field">
+                  <label for="cms-status">Status</label>
+                  <select id="cms-status" class="select" name="status">
+                    <option value="published">Published</option>
+                    <option value="draft">Draft</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="cms-summary">Summary</label>
+                <input id="cms-summary" class="input" name="summary" placeholder="One-line overview" />
+              </div>
+              <div class="field">
+                <label for="cms-body">Content</label>
+                <textarea id="cms-body" class="textarea" name="body" style="min-height:110px" placeholder="Write page content..." required></textarea>
+              </div>
+              <div><button class="btn btn-primary" type="submit">Save page</button></div>
+            </form>
+          </details>`
+        : ''
+    }
+
+    <div class="panel">
+      ${
+        state.cms_pages?.length
+          ? `<ul class="list">${state.cms_pages
+              .map(
+                (p) => `
+            <li class="list-item">
+              <div class="item-top">
+                <h3 class="item-title">${esc(p.title)}</h3>
+                <div class="tags">
+                  <span class="tag ${p.status === 'published' ? 'tag-ok' : 'tag-warn'}">${esc(p.status)}</span>
+                  ${p.can_edit ? `<button class="btn-ghost-danger" data-del-page="${esc(p.id)}">Remove</button>` : ''}
+                </div>
+              </div>
+              ${p.summary ? `<div class="item-meta">${esc(p.summary)}</div>` : ''}
+              <p class="item-body" style="white-space:pre-line">${esc(p.body)}</p>
+              <div class="item-meta">/${esc(p.slug)} · ${esc(p.author_name)} · ${fmtDate(p.updated_at)}</div>
+            </li>`
+              )
+              .join('')}</ul>`
+          : `<div class="empty">No pages published yet.</div>`
+      }
+    </div>
+  `;
+
+  appEl.querySelectorAll('[data-del-page]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      try {
+        await api(`/api/cms/pages/${btn.dataset.delPage}`, { method: 'DELETE' });
+        showToast('Page removed');
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    })
+  );
+
+  const form = document.getElementById('cms-form');
+  if (form) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      try {
+        await api('/api/cms/pages', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: fd.get('title'),
+            summary: fd.get('summary'),
+            body: fd.get('body'),
+            status: fd.get('status'),
+          }),
+        });
+        showToast('Page saved');
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
+}
+
+function renderTab() {
+  if (currentTab === 'materials') return renderMaterials();
+  if (currentTab === 'announcements') return renderAnnouncements();
+  if (currentTab === 'assignments') return renderAssignments();
+  if (currentTab === 'timetable') return renderTimetable();
+  if (currentTab === 'pages') return renderPages();
+  currentTab = 'overview';
+  return renderOverview();
+}
+
+document.querySelectorAll('.nav-link').forEach((btn) =>
+  btn.addEventListener('click', () => {
+    currentTab = btn.dataset.tab;
+    location.hash = currentTab;
+    renderChrome();
+    renderTab();
+  })
+);
+
+signoutBtn.addEventListener('click', async () => {
+  try {
+    await api('/api/auth/logout', { method: 'POST' });
+    state = null;
+    materialSubjectFilter = 'all';
+    timetableSectionFilter = null;
+    location.hash = '';
+    renderAuthGate();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+window.addEventListener('hashchange', () => {
+  currentTab = (location.hash || '#overview').slice(1);
+  renderChrome();
+  renderTab();
+});
+
+refresh().catch((err) => {
+  appEl.innerHTML = `<div class="panel empty">Failed to load ClassHub: ${esc(err.message)}</div>`;
+});
