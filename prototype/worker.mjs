@@ -26,6 +26,17 @@ function encodeB2Path(filePath) {
   return filePath.split('/').map((seg) => encodeURIComponent(seg)).join('/');
 }
 
+function cleanFileUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return rawUrl;
+  const sbPublic = rawUrl.match(/^https:\/\/[^/]+\.supabase\.co\/storage\/v1\/object\/public\/(materials)\/(.+)$/);
+  if (sbPublic) return `/files/${sbPublic[1]}/${sbPublic[2]}`;
+  const apiFile = rawUrl.match(/^\/api\/storage\/file\?bucket=(materials)&path=([^&]+)$/);
+  if (apiFile) return `/files/${apiFile[1]}/${decodeURIComponent(apiFile[2])}`;
+  const apiSigned = rawUrl.match(/^\/api\/storage\/signed\?bucket=(submissions)&path=([^&]+)$/);
+  if (apiSigned) return `/files/${apiSigned[1]}/${decodeURIComponent(apiSigned[2])}`;
+  return rawUrl;
+}
+
 async function sha1Hex(arrayBuffer) {
   const hash = await crypto.subtle.digest('SHA-1', arrayBuffer);
   return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -337,7 +348,7 @@ export default {
     const url = new URL(req.url);
     const { pathname } = url;
 
-    if (!pathname.startsWith('/api/')) {
+    if (!pathname.startsWith('/api/') && !pathname.startsWith('/files/')) {
       return withSecurityHeaders(await env.ASSETS.fetch(req));
     }
 
@@ -562,7 +573,7 @@ export default {
           const ts = await tidbQuery(env, 'SELECT section_id FROM material_targets WHERE material_id = ?', [m.id]);
           const sectionIds = ts.map((r) => r.section_id);
           if (hasMinRank(user, 'faculty') || sectionIds.some((id) => allowed.includes(id))) {
-            materials.push({ ...m, section_ids: sectionIds, can_delete: can(user, 'material.manage', { subjectFacultyId: m.subject_faculty_id }) });
+            materials.push({ ...m, url: cleanFileUrl(m.url), section_ids: sectionIds, can_delete: can(user, 'material.manage', { subjectFacultyId: m.subject_faculty_id }) });
           }
         }
 
@@ -664,7 +675,7 @@ export default {
           materials,
           assignments,
           timetable,
-          timetable_pdf: ttPdfRows[0] || null,
+          timetable_pdf: ttPdfRows[0] ? { ...ttPdfRows[0], pdf_url: cleanFileUrl(ttPdfRows[0].pdf_url) } : null,
           timetable_section_id: timetableSectionId,
           cms_pages: cmsPages.map((p) => ({ ...p, can_edit: hasMinRank(user, 'faculty') || p.author_id === user.id })),
           stack: { auth: 'supabase', allowed_email_domain: domain, demo_mode: false, db: 'tidb', storage: b2Configured(env) ? 'backblaze-b2' : 'supabase-storage', cdn: b2Configured(env) ? 'cloudflare-edge' : 'supabase-cdn', cms: 'tidb-pages' },
@@ -1097,9 +1108,7 @@ export default {
 
         if (b2Configured(env)) {
           await b2UploadFile(env, `${bucket}/${objectPath}`, fileBuffer, file.type);
-          const urlPath = bucket === 'materials'
-            ? `/api/storage/file?bucket=materials&path=${encodeURIComponent(objectPath)}`
-            : `/api/storage/signed?bucket=${bucket}&path=${encodeURIComponent(objectPath)}`;
+          const urlPath = `/files/${bucket}/${objectPath}`;
           return json({ ok: true, bucket, provider: 'backblaze-b2', path: objectPath, url: urlPath }, 201);
         }
 
@@ -1117,25 +1126,48 @@ export default {
         if (!uploadRes.ok) {
           return json({ error: uploadData.message || uploadData.error || `Upload failed (${uploadRes.status}).` }, uploadRes.status);
         }
-        const publicUrl = bucket === 'materials'
-          ? `${env.SUPABASE_URL}/storage/v1/object/public/materials/${objectPath}`
-          : `/api/storage/signed?bucket=${bucket}&path=${encodeURIComponent(objectPath)}`;
+        const publicUrl = `/files/${bucket}/${objectPath}`;
         return json({ ok: true, bucket, provider: 'supabase-storage', path: objectPath, url: publicUrl }, 201);
       }
 
-      if (req.method === 'GET' && pathname === '/api/storage/file') {
-        const bucket = url.searchParams.get('bucket') || 'materials';
-        const objectPath = url.searchParams.get('path') || '';
-        if (bucket !== 'materials' || !objectPath) return json({ error: 'Invalid file request.' }, 400);
+      const cleanFileMatch = req.method === 'GET' ? pathname.match(/^\/files\/(materials|submissions)\/([a-zA-Z0-9-]+\/[a-zA-Z0-9._-]+)$/) : null;
+      if (cleanFileMatch || (req.method === 'GET' && pathname === '/api/storage/file')) {
+        const bucket = cleanFileMatch ? cleanFileMatch[1] : (url.searchParams.get('bucket') || 'materials');
+        const objectPath = cleanFileMatch ? cleanFileMatch[2] : (url.searchParams.get('path') || '');
+        if ((bucket !== 'materials' && bucket !== 'submissions') || !objectPath) return json({ error: 'Invalid file request.' }, 400);
         if (objectPath.includes('..') || objectPath.includes('\\') || !/^[a-zA-Z0-9-]+\/[a-zA-Z0-9._-]+$/.test(objectPath)) {
           return json({ error: 'Invalid file path.' }, 400);
         }
+        const isSubmission = bucket === 'submissions';
+        if (isSubmission) {
+          const ownerPrefix = objectPath.split('/')[0];
+          if (ownerPrefix !== user.id && !hasMinRank(user, 'faculty')) {
+            return json({ error: 'Forbidden' }, 403);
+          }
+        }
         if (b2Configured(env)) {
-          const b2Res = await b2DownloadResponse(env, `materials/${objectPath}`, true);
+          const b2Res = await b2DownloadResponse(env, `${bucket}/${objectPath}`, !isSubmission);
           if (b2Res.ok) return b2Res;
           if (b2Res.status !== 404) {
             return json({ error: 'Could not retrieve file from storage.' }, b2Res.status);
           }
+        }
+        if (isSubmission) {
+          const token = getCookie(req, 'sb_access_token') || (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+          const signRes = await fetch(`${env.SUPABASE_URL}/storage/v1/object/sign/${bucket}/${objectPath}`, {
+            method: 'POST',
+            headers: {
+              apikey: env.SUPABASE_ANON_KEY,
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ expiresIn: 120 }),
+          });
+          const signData = await signRes.json().catch(() => ({}));
+          if (!signRes.ok || !signData.signedURL) {
+            return json({ error: signData.message || 'Could not generate download link.' }, 400);
+          }
+          return Response.redirect(`${env.SUPABASE_URL}/storage/v1${signData.signedURL}`, 302);
         }
         return Response.redirect(`${env.SUPABASE_URL}/storage/v1/object/public/materials/${objectPath}`, 302);
       }
