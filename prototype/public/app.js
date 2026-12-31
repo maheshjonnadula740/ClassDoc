@@ -40,65 +40,231 @@ const themeToggle = document.getElementById('theme-toggle');
 const roleHintEl = document.getElementById('role-hint');
 const toastEl = document.getElementById('toast');
 
-// Day / Night theme with squash animation
-const savedTheme = localStorage.getItem('classhub_theme') || 'light';
-document.documentElement.dataset.theme = savedTheme;
-if (themeLabelEl) themeLabelEl.textContent = savedTheme === 'dark' ? 'Dark' : 'Light';
-themeToggle.addEventListener('click', () => {
-  themeToggle.classList.add('is-squashing');
-  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+// Day / Night theme synced across sidebar, mobile topbar, and auth gate
+function applyTheme(next) {
   document.documentElement.dataset.theme = next;
   if (themeLabelEl) themeLabelEl.textContent = next === 'dark' ? 'Dark' : 'Light';
   localStorage.setItem('classhub_theme', next);
-  setTimeout(() => themeToggle.classList.remove('is-squashing'), 180);
+  const isDark = next === 'dark';
+  document.querySelectorAll('#theme-toggle, [data-theme-toggle]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(isDark));
+    if (btn.classList.contains('auth-theme-link')) btn.textContent = isDark ? 'Light' : 'Dark';
+  });
+}
+
+const savedTheme = localStorage.getItem('classhub_theme') || 'light';
+applyTheme(savedTheme);
+document.addEventListener('click', (e) => {
+  const toggleBtn = e.target.closest('#theme-toggle, [data-theme-toggle]');
+  if (!toggleBtn) return;
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  applyTheme(next);
 });
 
-// Profile dropdown toggle
+function closeProfileMenu(returnFocus = false) {
+  if (profileMenu.hidden) return;
+  profileMenu.hidden = true;
+  profileBtn.setAttribute('aria-expanded', 'false');
+  if (returnFocus) profileBtn.focus();
+}
+
+// Profile dropdown toggle with Escape & focus-leave support
 profileBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   const open = profileMenu.hidden;
   profileMenu.hidden = !open;
   profileBtn.setAttribute('aria-expanded', String(open));
 });
-document.addEventListener('click', () => {
-  profileMenu.hidden = true;
-  profileBtn.setAttribute('aria-expanded', 'false');
+profileWrap.addEventListener('focusout', (e) => {
+  if (!profileWrap.contains(e.relatedTarget)) {
+    closeProfileMenu(false);
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !profileMenu.hidden) {
+    e.preventDefault();
+    closeProfileMenu(true);
+  }
+});
+document.addEventListener('click', (e) => {
+  if (!profileWrap.contains(e.target)) closeProfileMenu(false);
 });
 
-// Hold-to-delete (1 second press) helper
+// Active hold-to-delete timers tracked globally so re-renders never fire on detached nodes
+const activeHoldCancels = new Set();
+function cancelAllHoldTimers() {
+  for (const fn of Array.from(activeHoldCancels)) fn();
+  activeHoldCancels.clear();
+}
+
+// Hold-to-delete (1 second press) helper with keyboard (Enter/Space) & cleanup support
 function bindHoldToDelete(selector, onConfirm) {
   appEl.querySelectorAll(selector).forEach((btn) => {
     let timer = null;
+    let popTimer = null;
     const label = btn.textContent;
-    btn.title = 'Hold 1 second to delete';
+    btn.title = 'Hold 1 second to delete (pointer or Enter/Space)';
 
     const cancel = () => {
       if (timer) {
         clearTimeout(timer);
         timer = null;
       }
+      if (popTimer) {
+        clearTimeout(popTimer);
+        popTimer = null;
+      }
+      activeHoldCancels.delete(cancel);
       btn.classList.remove('is-holding');
       btn.textContent = label;
     };
 
-    btn.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const startHold = () => {
       cancel();
+      activeHoldCancels.add(cancel);
       btn.classList.add('is-holding');
       btn.textContent = 'Hold…';
-      timer = setTimeout(async () => {
+      timer = setTimeout(() => {
         timer = null;
+        if (!btn.isConnected) {
+          cancel();
+          return;
+        }
         btn.classList.remove('is-holding');
         const target = btn.closest('.list-item, tr, .panel');
         if (target) target.classList.add('is-popping');
-        await new Promise((r) => setTimeout(r, 290));
-        await onConfirm(btn);
+        popTimer = setTimeout(async () => {
+          popTimer = null;
+          activeHoldCancels.delete(cancel);
+          if (!btn.isConnected) return;
+          await onConfirm(btn);
+        }, 290);
       }, 1000);
+    };
+
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      startHold();
     });
     btn.addEventListener('pointerup', cancel);
     btn.addEventListener('pointerleave', cancel);
     btn.addEventListener('pointercancel', cancel);
+    btn.addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
+        e.preventDefault();
+        startHold();
+      }
+    });
+    btn.addEventListener('keyup', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        cancel();
+      }
+    });
+    btn.addEventListener('blur', cancel);
   });
+}
+
+const modalRoot = document.getElementById('modal-root');
+const modalCard = document.getElementById('modal-card');
+const changePwBtn = document.getElementById('change-pw-btn');
+let modalReturnFocus = null;
+
+function closeModal() {
+  if (!modalRoot || modalRoot.hidden) return;
+  modalRoot.hidden = true;
+  modalCard.innerHTML = '';
+  if (modalReturnFocus && typeof modalReturnFocus.focus === 'function') modalReturnFocus.focus();
+  modalReturnFocus = null;
+}
+
+function openModal(title, bodyHtml) {
+  if (!modalRoot || !modalCard) return;
+  modalReturnFocus = document.activeElement;
+  modalCard.innerHTML = `
+    <div class="modal-head">
+      <h2 class="modal-title">${esc(title)}</h2>
+      <button type="button" class="btn-edit" id="modal-close-btn" aria-label="Close dialog">Close</button>
+    </div>
+    ${bodyHtml}
+  `;
+  modalRoot.hidden = false;
+  document.getElementById('modal-close-btn')?.addEventListener('click', closeModal);
+  const firstInput = modalCard.querySelector('input, textarea, select');
+  if (firstInput) firstInput.focus();
+}
+
+modalRoot?.addEventListener('click', (e) => {
+  if (e.target === modalRoot) closeModal();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && modalRoot && !modalRoot.hidden) {
+    e.preventDefault();
+    closeModal();
+  }
+});
+
+changePwBtn?.addEventListener('click', () => {
+  closeProfileMenu(false);
+  openModal('Change password', `
+    <form class="form auth-form" id="change-pw-form">
+      <div class="field">
+        <label for="cpw-new">New password</label>
+        <input id="cpw-new" class="input" type="password" minlength="6" autocomplete="new-password" placeholder="Min 6 characters" required />
+      </div>
+      <div class="field">
+        <label for="cpw-confirm">Confirm new password</label>
+        <input id="cpw-confirm" class="input" type="password" minlength="6" autocomplete="new-password" placeholder="Repeat new password" required />
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="cpw-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="cpw-submit">Update password</button>
+      </div>
+    </form>
+  `);
+  document.getElementById('cpw-cancel')?.addEventListener('click', closeModal);
+  document.getElementById('change-pw-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pw = document.getElementById('cpw-new').value;
+    const cf = document.getElementById('cpw-confirm').value;
+    if (pw !== cf) {
+      showToast('Passwords do not match.', true);
+      return;
+    }
+    const btn = document.getElementById('cpw-submit');
+    btn.disabled = true;
+    btn.textContent = 'Updating…';
+    try {
+      const res = await api('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ password: pw }),
+      });
+      closeModal();
+      showToast(res.message || 'Password updated');
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = 'Update password';
+      showToast(err.message, true);
+    }
+  });
+});
+
+function csvCell(val) {
+  let s = String(val ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return `"${s.replaceAll('"', '""')}"`;
+}
+
+function downloadStudentsCsv(students) {
+  const header = ['roll_number', 'full_name', 'branch', 'section_id', 'email', 'claimed_at'];
+  const rows = students.map((s) => header.map((k) => csvCell(s[k])).join(','));
+  const csv = [header.join(','), ...rows].join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `classhub-students-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 function defaultTabForRole() {
@@ -124,8 +290,34 @@ function safeUrl(raw) {
 }
 
 function sectionShort(id) {
-  return id.replace('sec-', 'Sec ').toUpperCase();
+  return esc(String(id || '').replace('sec-', 'Sec ').toUpperCase());
 }
+
+function escIcs(val) {
+  return String(val ?? '')
+    .replaceAll('\\', '\\\\')
+    .replaceAll('\r\n', '\\n')
+    .replaceAll('\r', '\\n')
+    .replaceAll('\n', '\\n')
+    .replaceAll(';', '\\;')
+    .replaceAll(',', '\\,');
+}
+
+function extLinkAttrs(rawUrl) {
+  const href = safeUrl(rawUrl);
+  if (href === '#') return `href="#"`;
+  return `href="${esc(href)}" target="_blank" rel="noopener noreferrer"`;
+}
+
+function syncTopbarHeight() {
+  if (!topbarEl || topbarEl.hidden) {
+    document.documentElement.style.setProperty('--topbar-h', '0px');
+    return;
+  }
+  const h = Math.round(topbarEl.getBoundingClientRect().height || 60);
+  document.documentElement.style.setProperty('--topbar-h', `${h}px`);
+}
+window.addEventListener('resize', syncTopbarHeight);
 
 function fmtDate(iso) {
   const d = new Date(iso);
@@ -193,12 +385,12 @@ function downloadIcs(asg) {
     'VERSION:2.0',
     'PRODID:-//ClassHub//VVITU//EN',
     'BEGIN:VEVENT',
-    `UID:${asg.id}@classhub.vvitu`,
+    `UID:${escIcs(asg.id)}@classhub.vvitu`,
     `DTSTAMP:${stamp(new Date())}`,
     `DTSTART:${stamp(start)}`,
     `DTEND:${stamp(end)}`,
-    `SUMMARY:${asg.subject_code}: ${asg.title}`,
-    `DESCRIPTION:${String(asg.instructions || '').replace(/\n/g, ' ')}`,
+    `SUMMARY:${escIcs(`${asg.subject_code}: ${asg.title}`)}`,
+    `DESCRIPTION:${escIcs(asg.instructions || '')}`,
     'END:VEVENT',
     'END:VCALENDAR',
   ].join('\r\n');
@@ -214,9 +406,11 @@ let toastTimer;
 function showToast(msg, isError = false) {
   toastEl.textContent = msg;
   toastEl.className = isError ? 'toast error' : 'toast';
+  toastEl.setAttribute('role', isError ? 'alert' : 'status');
+  toastEl.setAttribute('aria-live', isError ? 'assertive' : 'polite');
   toastEl.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toastEl.hidden = true), 2800);
+  toastTimer = setTimeout(() => (toastEl.hidden = true), 3200);
 }
 
 async function api(path, options = {}) {
@@ -226,115 +420,333 @@ async function api(path, options = {}) {
     ...options,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) {
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
 
+async function uploadFile(file, bucket = 'materials') {
+  const fd = new FormData();
+  fd.append('bucket', bucket);
+  fd.append('file', file);
+  const res = await fetch('/api/storage/upload', { method: 'POST', body: fd });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Upload failed (${res.status})`);
+  return data;
+}
+
+const LOGO_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>`;
 const EYE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>`;
 const EYE_OFF_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.8 5.2A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1"/><path d="M6.6 6.6C4.1 8.3 2 12 2 12s3.5 7 10 7a10.4 10.4 0 0 0 4.3-.9"/><line x1="2" y1="2" x2="22" y2="22"/></svg>`;
 
+let cachedAuthConfig = null;
+let authSignupRole = 'student';
+let authSavedEmail = '';
+let authRecoveryToken = '';
+
+function parseRecoveryHash() {
+  const hash = location.hash || '';
+  if (!hash.includes('type=recovery') || !hash.includes('access_token=')) return null;
+  const params = new URLSearchParams(hash.replace(/^#/, ''));
+  const token = params.get('access_token');
+  const type = params.get('type');
+  return type === 'recovery' && token ? token : null;
+}
+
+function setAuthBanner(banner) {
+  const el = document.getElementById('auth-banner');
+  if (!el) return;
+  if (!banner || !banner.text) {
+    el.hidden = true;
+    el.textContent = '';
+    el.className = 'auth-banner';
+    return;
+  }
+  el.textContent = banner.text;
+  el.className = `auth-banner ${banner.ok ? 'is-ok' : 'is-error'}`;
+  el.setAttribute('role', banner.ok ? 'status' : 'alert');
+  el.setAttribute('aria-live', banner.ok ? 'polite' : 'assertive');
+  el.hidden = false;
+}
+
+function isValidVvituEmail(email) {
+  return /^[^@\s]+@vvitu\.ac\.in$/i.test(String(email || '').trim());
+}
+
 function renderAuthGate(mode = 'login', banner = null) {
+  cancelAllHoldTimers();
+  document.body.classList.add('is-auth');
   if (sidebarEl) sidebarEl.hidden = true;
   if (topbarEl) topbarEl.hidden = true;
-  profileMenu.hidden = true;
-  roleHintEl.textContent = 'Academic Portal';
+  syncTopbarHeight();
+  closeProfileMenu(false);
+  roleHintEl.textContent = 'VVITU CSE (AI & ML)';
+
+  const isDark = document.documentElement.dataset.theme === 'dark';
+  const isRecovery = mode === 'recovery';
   const isSignup = mode === 'signup';
 
-  const bannerHtml = banner
-    ? `<div style="margin-bottom:14px;padding:9px 11px;border-radius:6px;font-size:12.5px;border:1px solid ${banner.ok ? '#bbf7d0' : '#fecaca'};background:${banner.ok ? '#f0fdf4' : '#fef2f2'};color:${banner.ok ? '#15803d' : '#b91c1c'}">${esc(banner.text)}</div>`
-    : '';
+  if (!isRecovery) {
+    location.replace(isSignup ? '#signup' : '#login');
+  }
+
+  const editorialHtml = `
+    <aside class="auth-editorial" aria-label="About ClassHub">
+      <div class="auth-ed-brand">
+        <span class="auth-ed-mark" aria-hidden="true">${LOGO_SVG}</span>
+        <span>ClassHub</span>
+      </div>
+      <div class="auth-ed-hero">
+        <h2 class="auth-ed-title">One place for class notes, schedules, and deadlines.</h2>
+        <p class="auth-ed-lead">Built for VVITU CSE (AI &amp; ML). Sign in with your college email to view your section.</p>
+        <ul class="auth-ed-list">
+          <li>Daily timetable and live room status</li>
+          <li>Slides, PDFs, and lab code by unit</li>
+          <li>Assignments, submissions, and marks</li>
+          <li>Exam circulars and CR announcements</li>
+        </ul>
+      </div>
+      <div class="auth-ed-foot">
+        <span>Sections A, B &amp; C</span>
+      </div>
+    </aside>
+  `;
+
+  const headerHtml = `
+    <div class="auth-brand-row">
+      <div class="auth-brand-lockup">
+        <div class="auth-brand-meta">
+          <h1 class="auth-title" tabindex="-1">${isRecovery ? 'Reset password' : isSignup ? 'Student & staff registration' : 'Welcome back'}</h1>
+          <span class="auth-dept">Use your @vvitu.ac.in account</span>
+        </div>
+      </div>
+      <button type="button" class="auth-theme-link" data-theme-toggle aria-label="Dark mode" aria-pressed="${isDark}">${isDark ? 'Light' : 'Dark'}</button>
+    </div>
+  `;
+
+  if (isRecovery) {
+    appEl.innerHTML = `
+      <div class="auth-shell">
+        ${editorialHtml}
+        <div class="auth-form-col">
+        <div class="auth-card">
+          ${headerHtml}
+          <h2 class="section-heading">Set a new password</h2>
+          <div id="auth-banner" class="auth-banner" hidden></div>
+          <form id="sb-recovery-form" class="form auth-form" method="post" action="/api/auth/update-password">
+            <div class="field">
+              <label for="rec-password">New password</label>
+              <div class="pw-wrap">
+                <input id="rec-password" class="input" name="password" type="password" placeholder="Min 6 characters" minlength="6" autocomplete="new-password" required />
+                <button type="button" class="pw-toggle" data-peek="rec-password" aria-label="Show password" aria-pressed="false">${EYE_ICON}</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="rec-confirm">Confirm new password</label>
+              <div class="pw-wrap">
+                <input id="rec-confirm" class="input" name="confirm" type="password" placeholder="Repeat new password" minlength="6" autocomplete="new-password" required />
+                <button type="button" class="pw-toggle" data-peek="rec-confirm" aria-label="Show password" aria-pressed="false">${EYE_ICON}</button>
+              </div>
+              <span id="rec-pw-hint" class="field-hint" aria-live="polite"></span>
+            </div>
+            <button id="rec-submit-btn" class="btn btn-primary auth-submit" type="submit">Update password</button>
+            <button type="button" id="rec-back-btn" class="btn btn-block">Back to sign in</button>
+          </form>
+        </div>
+        </div>
+      </div>
+    `;
+    setAuthBanner(banner);
+    appEl.querySelectorAll('[data-peek]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const input = document.getElementById(btn.dataset.peek);
+        if (!input) return;
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        btn.innerHTML = show ? EYE_OFF_ICON : EYE_ICON;
+        btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+        btn.setAttribute('aria-pressed', String(show));
+      });
+    });
+    const recPw = document.getElementById('rec-password');
+    const recCf = document.getElementById('rec-confirm');
+    const recHint = document.getElementById('rec-pw-hint');
+    const checkRecMatch = () => {
+      if (!recCf.value) {
+        recHint.textContent = '';
+        recHint.className = 'field-hint';
+      } else if (recPw.value === recCf.value) {
+        recHint.textContent = 'Passwords match.';
+        recHint.className = 'field-hint is-ok';
+      } else {
+        recHint.textContent = 'Passwords do not match.';
+        recHint.className = 'field-hint is-error';
+      }
+    };
+    recPw.addEventListener('input', checkRecMatch);
+    recCf.addEventListener('input', checkRecMatch);
+    document.getElementById('rec-back-btn').addEventListener('click', () => {
+      authRecoveryToken = '';
+      renderAuthGate('login');
+    });
+    document.getElementById('sb-recovery-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (recPw.value.length < 6) {
+        setAuthBanner({ ok: false, text: 'Password must be at least 6 characters.' });
+        return;
+      }
+      if (recPw.value !== recCf.value) {
+        setAuthBanner({ ok: false, text: 'Passwords do not match.' });
+        recCf.focus();
+        return;
+      }
+      const btn = document.getElementById('rec-submit-btn');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span><span>Updating…</span>';
+      try {
+        const res = await api('/api/auth/update-password', {
+          method: 'POST',
+          body: JSON.stringify({ access_token: authRecoveryToken, password: recPw.value }),
+        });
+        authRecoveryToken = '';
+        renderAuthGate('login', { ok: true, text: res.message || 'Password updated! You can sign in now.' });
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = 'Update password';
+        setAuthBanner({ ok: false, text: err.message });
+      }
+    });
+    return;
+  }
+
+  const isStaffSignup = authSignupRole === 'staff';
 
   appEl.innerHTML = `
-    <div style="max-width:420px;margin:52px auto">
-      <div class="panel" style="padding:26px">
-        <h1 class="page-title" style="margin-bottom:4px">ClassHub</h1>
-        <p class="page-subtitle" style="margin-bottom:18px">Academic workspace for <strong>@vvitu.ac.in</strong> accounts.</p>
+    <div class="auth-shell">
+      ${editorialHtml}
+      <div class="auth-form-col">
+      <div class="auth-card">
+        ${headerHtml}
 
-        <div style="display:flex;gap:4px;padding:4px;background:var(--subtle);border:1px solid var(--border);border-radius:6px;margin-bottom:18px">
-          <button type="button" id="tab-login" class="nav-link ${!isSignup ? 'active' : ''}" style="flex:1;background:${!isSignup ? 'var(--surface)' : 'transparent'};border:${!isSignup ? '1px solid var(--border)' : '1px solid transparent'}">Sign in</button>
-          <button type="button" id="tab-signup" class="nav-link ${isSignup ? 'active' : ''}" style="flex:1;background:${isSignup ? 'var(--surface)' : 'transparent'};border:${isSignup ? '1px solid var(--border)' : '1px solid transparent'}">Create account</button>
+        <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
+          <button type="button" id="tab-login" role="tab" aria-selected="${!isSignup}" aria-controls="auth-panel" class="auth-tab ${!isSignup ? 'active' : ''}">Sign in</button>
+          <button type="button" id="tab-signup" role="tab" aria-selected="${isSignup}" aria-controls="auth-panel" class="auth-tab ${isSignup ? 'active' : ''}">Create account</button>
         </div>
 
-        ${bannerHtml}
+        <div id="auth-banner" class="auth-banner" hidden></div>
 
+        <div id="auth-panel" role="tabpanel" aria-labelledby="${isSignup ? 'tab-signup' : 'tab-login'}">
         ${
           isSignup
-            ? `<form id="sb-signup-form" class="form" style="padding:0">
+            ? `<form id="sb-signup-form" class="form auth-form" method="post" action="/api/auth/signup">
+                <fieldset class="field-group">
+                  <legend>I am registering as</legend>
+                  <div class="role-switch" role="group" aria-label="Account type">
+                    <button type="button" id="role-student-btn" class="role-chip ${!isStaffSignup ? 'active' : ''}" aria-pressed="${!isStaffSignup}">Student</button>
+                    <button type="button" id="role-staff-btn" class="role-chip ${isStaffSignup ? 'active' : ''}" aria-pressed="${isStaffSignup}">Faculty &amp; Staff</button>
+                  </div>
+                </fieldset>
+
                 <div class="field">
                   <label for="su-name">Full name</label>
                   <input id="su-name" class="input" name="name" placeholder="Enter your full name" autocomplete="name" required />
                 </div>
                 <div class="field">
                   <label for="su-email">College email</label>
-                  <input id="su-email" class="input" name="email" type="email" placeholder="rollnumber@vvitu.ac.in" autocomplete="email" autocapitalize="none" required />
-                  <span id="roll-preview" class="item-meta" style="margin-top:2px">Verified against the official college registry</span>
+                  <input id="su-email" class="input" name="email" type="email" value="${esc(authSavedEmail)}" placeholder="${isStaffSignup ? 'name@vvitu.ac.in' : 'rollnumber@vvitu.ac.in'}" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" required />
+                  <span id="roll-preview" class="field-hint" aria-live="polite">${isStaffSignup ? 'Pre-approved staff email matched against the allowlist' : 'Verified against the official college registry'}</span>
                 </div>
-                <div class="form-row">
-                  <div class="field">
-                    <label for="su-roll">Roll number</label>
-                    <input id="su-roll" class="input mono" name="roll_number" placeholder="e.g. 2025DAMBT10740" autocapitalize="characters" required />
+
+                <div id="student-registry-fields" ${isStaffSignup ? 'hidden' : ''}>
+                  <div class="form-row form-row-spaced">
+                    <div class="field">
+                      <label for="su-roll">Roll number</label>
+                      <input id="su-roll" class="input mono" name="roll_number" placeholder="e.g. 2025DAMBT10740" autocapitalize="characters" autocorrect="off" spellcheck="false" ${isStaffSignup ? '' : 'required'} />
+                    </div>
+                    <div class="field">
+                      <label for="su-branch">Branch</label>
+                      <select id="su-branch" class="select" name="branch" ${isStaffSignup ? '' : 'required'}>
+                        <option value="CSE (AI & ML)">CSE (AI &amp; ML)</option>
+                      </select>
+                    </div>
                   </div>
                   <div class="field">
-                    <label for="su-branch">Branch</label>
-                    <select id="su-branch" class="select" name="branch" required>
-                      <option value="CSE (AI & ML)">CSE (AI &amp; ML)</option>
-                      <option value="CSE">CSE</option>
-                      <option value="IT">IT</option>
-                      <option value="ECE">ECE</option>
-                      <option value="EEE">EEE</option>
-                      <option value="MECH">MECH</option>
-                      <option value="CIVIL">CIVIL</option>
+                    <label for="su-section">Section</label>
+                    <select id="su-section" class="select" name="section_slug" disabled ${isStaffSignup ? '' : 'required'}>
+                      <option value="">Loading sections...</option>
                     </select>
+                    <div id="su-section-retry" class="section-retry-row" hidden>
+                      <span>Could not load sections.</span>
+                      <button type="button" id="su-section-retry-btn" class="text-link-btn">Retry</button>
+                    </div>
                   </div>
                 </div>
-                <div class="field">
-                  <label for="su-section">Section</label>
-                  <select id="su-section" class="select" name="section_slug" required>
-                    <option value="">Loading sections...</option>
-                  </select>
-                </div>
+
                 <div class="form-row">
                   <div class="field">
                     <label for="su-password">Password</label>
                     <div class="pw-wrap">
                       <input id="su-password" class="input" name="password" type="password" placeholder="Min 6 chars" minlength="6" autocomplete="new-password" required />
-                      <button type="button" class="pw-toggle" data-peek="su-password" aria-label="Show password">${EYE_ICON}</button>
+                      <button type="button" class="pw-toggle" data-peek="su-password" aria-label="Show password" aria-pressed="false">${EYE_ICON}</button>
                     </div>
                   </div>
                   <div class="field">
                     <label for="su-confirm">Confirm</label>
                     <div class="pw-wrap">
                       <input id="su-confirm" class="input" name="confirm" type="password" placeholder="Repeat password" minlength="6" autocomplete="new-password" required />
-                      <button type="button" class="pw-toggle" data-peek="su-confirm" aria-label="Show password">${EYE_ICON}</button>
+                      <button type="button" class="pw-toggle" data-peek="su-confirm" aria-label="Show password" aria-pressed="false">${EYE_ICON}</button>
                     </div>
                   </div>
                 </div>
-                <button id="su-submit-btn" class="btn btn-primary" type="submit" style="margin-top:4px;width:100%">Create account</button>
+                <span id="su-pw-hint" class="field-hint" aria-live="polite"></span>
+                <button id="su-submit-btn" class="btn btn-primary auth-submit" type="submit">Create account</button>
               </form>`
-            : `<form id="sb-login-form" class="form" style="padding:0" method="post" action="/api/auth/login" autocomplete="on">
+            : `<form id="sb-login-form" class="form auth-form" method="post" action="/api/auth/login" autocomplete="on">
                 <div class="field">
                   <label for="sb-email">College email</label>
-                  <input id="sb-email" class="input" name="email" type="email" placeholder="rollnumber@vvitu.ac.in" autocomplete="username email" autocapitalize="none" spellcheck="false" required />
+                  <input id="sb-email" class="input" name="email" type="email" value="${esc(authSavedEmail)}" placeholder="rollnumber@vvitu.ac.in" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" required />
                 </div>
                 <div class="field">
-                  <div style="display:flex;justify-content:space-between;align-items:baseline">
+                  <div class="field-label-row">
                     <label for="sb-password">Password</label>
-                    <button type="button" id="forgot-pw-link" style="background:none;border:none;padding:0;font:inherit;font-size:12px;color:var(--link);cursor:pointer">Forgot password?</button>
+                    <button type="button" id="forgot-pw-link" class="text-link-btn">Forgot password?</button>
                   </div>
                   <div class="pw-wrap">
-                    <input id="sb-password" class="input" name="password" type="password" placeholder="••••••••" minlength="6" autocomplete="current-password" autocapitalize="none" autocorrect="off" required />
-                    <button type="button" class="pw-toggle" data-peek="sb-password" aria-label="Show password">${EYE_ICON}</button>
+                    <input id="sb-password" class="input" name="password" type="password" placeholder="Enter your password" minlength="6" autocomplete="current-password" autocapitalize="none" autocorrect="off" required />
+                    <button type="button" class="pw-toggle" data-peek="sb-password" aria-label="Show password" aria-pressed="false">${EYE_ICON}</button>
                   </div>
                 </div>
-                <button id="sb-submit-btn" class="btn btn-primary" type="submit" style="margin-top:4px;width:100%">Sign in</button>
+                <button id="sb-submit-btn" class="btn btn-primary auth-submit" type="submit">Sign in</button>
               </form>`
         }
+        </div>
+
+        <div class="auth-help">
+          Ask your CR or department admin if your roll number isn’t listed.
+        </div>
+      </div>
       </div>
     </div>
   `;
 
-  document.getElementById('tab-login').addEventListener('click', () => renderAuthGate('login'));
-  document.getElementById('tab-signup').addEventListener('click', () => renderAuthGate('signup'));
+  setAuthBanner(banner);
+
+  const captureEmail = () => {
+    const el = document.getElementById(isSignup ? 'su-email' : 'sb-email');
+    if (el) authSavedEmail = el.value.trim();
+  };
+
+  document.getElementById('tab-login').addEventListener('click', () => {
+    captureEmail();
+    renderAuthGate('login');
+  });
+  document.getElementById('tab-signup').addEventListener('click', () => {
+    captureEmail();
+    renderAuthGate('signup');
+  });
 
   appEl.querySelectorAll('[data-peek]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -344,80 +756,191 @@ function renderAuthGate(mode = 'login', banner = null) {
       input.type = show ? 'text' : 'password';
       btn.innerHTML = show ? EYE_OFF_ICON : EYE_ICON;
       btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      btn.setAttribute('aria-pressed', String(show));
     });
   });
 
-  document.getElementById('forgot-pw-link')?.addEventListener('click', async () => {
+  const forgotBtn = document.getElementById('forgot-pw-link');
+  forgotBtn?.addEventListener('click', async () => {
     const emailInput = document.getElementById('sb-email');
     const email = String(emailInput?.value || '').trim();
-    if (!email || !email.toLowerCase().endsWith('@vvitu.ac.in')) {
-      renderAuthGate('login', { ok: false, text: 'Enter your @vvitu.ac.in email above first, then click "Forgot password?".' });
+    authSavedEmail = email;
+    if (!isValidVvituEmail(email)) {
+      setAuthBanner({ ok: false, text: 'Enter a valid @vvitu.ac.in email address above first, then click "Forgot password?".' });
+      emailInput?.focus();
       return;
     }
+    const prevText = forgotBtn.textContent;
+    forgotBtn.disabled = true;
+    forgotBtn.textContent = 'Sending…';
     try {
       const res = await api('/api/auth/reset-password', {
         method: 'POST',
         body: JSON.stringify({ email }),
       });
-      renderAuthGate('login', { ok: true, text: res.message || 'Password reset email sent.' });
+      setAuthBanner({
+        ok: true,
+        text: `${res.message || `Password reset email requested for ${email}.`} Note: College Outlook/Microsoft 365 inboxes may filter it to Junk or Quarantine.`,
+      });
     } catch (err) {
-      renderAuthGate('login', { ok: false, text: err.message });
+      setAuthBanner({ ok: false, text: err.message });
+    } finally {
+      forgotBtn.disabled = false;
+      forgotBtn.textContent = prevText;
     }
   });
 
   const loginForm = document.getElementById('sb-login-form');
   if (loginForm) {
+    const loginEmailEl = document.getElementById('sb-email');
+    loginEmailEl?.addEventListener('input', () => {
+      authSavedEmail = loginEmailEl.value.trim();
+    });
     loginForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const email = String(loginEmailEl?.value || '').trim();
+      const password = String(document.getElementById('sb-password')?.value || '');
+      authSavedEmail = email;
       const btn = document.getElementById('sb-submit-btn');
       if (btn) {
         btn.disabled = true;
         btn.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span><span>Signing in…</span>';
       }
-      const fd = new FormData(loginForm);
       try {
         await api('/api/auth/login', {
           method: 'POST',
-          body: JSON.stringify({ email: fd.get('email'), password: fd.get('password') }),
+          body: JSON.stringify({ email, password }),
         });
         await refresh(true);
       } catch (err) {
-        renderAuthGate('login', { ok: false, text: err.message });
+        setAuthBanner({ ok: false, text: err.message });
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Sign in';
+        }
+        document.getElementById('sb-password')?.focus();
       }
     });
   }
 
   const signupForm = document.getElementById('sb-signup-form');
   if (signupForm) {
+    const regWrap = document.getElementById('student-registry-fields');
     const secSelect = document.getElementById('su-section');
-    api('/api/config')
-      .then((cfg) => {
+    const branchSelect = document.getElementById('su-branch');
+    const rollInput = document.getElementById('su-roll');
+    const retryRow = document.getElementById('su-section-retry');
+    const retryBtn = document.getElementById('su-section-retry-btn');
+    const emailInput = document.getElementById('su-email');
+    const preview = document.getElementById('roll-preview');
+    const pwInput = document.getElementById('su-password');
+    const cfInput = document.getElementById('su-confirm');
+    const pwHint = document.getElementById('su-pw-hint');
+    const studentRoleBtn = document.getElementById('role-student-btn');
+    const staffRoleBtn = document.getElementById('role-staff-btn');
+
+    const applyRoleUi = (role) => {
+      authSignupRole = role;
+      const staff = role === 'staff';
+      regWrap.hidden = staff;
+      studentRoleBtn.classList.toggle('active', !staff);
+      studentRoleBtn.setAttribute('aria-pressed', String(!staff));
+      staffRoleBtn.classList.toggle('active', staff);
+      staffRoleBtn.setAttribute('aria-pressed', String(staff));
+      rollInput.required = !staff;
+      branchSelect.required = !staff;
+      secSelect.required = !staff;
+      emailInput.placeholder = staff ? 'name@vvitu.ac.in' : 'rollnumber@vvitu.ac.in';
+      updateEmailPreview();
+    };
+
+    studentRoleBtn.addEventListener('click', () => applyRoleUi('student'));
+    staffRoleBtn.addEventListener('click', () => applyRoleUi('staff'));
+
+    const loadAuthConfig = async () => {
+      secSelect.disabled = true;
+      retryRow.hidden = true;
+      secSelect.innerHTML = `<option value="">Loading sections...</option>`;
+      try {
+        const cfg = cachedAuthConfig || (await api('/api/config'));
+        cachedAuthConfig = cfg;
         const list = cfg.sections || [];
         secSelect.innerHTML = list.length
           ? list.map((s) => `<option value="${esc(s.slug)}">${esc(s.name)}</option>`).join('')
           : `<option value="">No sections configured</option>`;
-      })
-      .catch(() => {
+        secSelect.disabled = list.length === 0;
+        const branches = Array.isArray(cfg.branches) && cfg.branches.length ? cfg.branches : ['CSE (AI & ML)'];
+        branchSelect.innerHTML = branches.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join('');
+      } catch {
+        cachedAuthConfig = null;
         secSelect.innerHTML = `<option value="">Unable to load sections</option>`;
-      });
-
-    const emailInput = document.getElementById('su-email');
-    const rollInput = document.getElementById('su-roll');
-    const preview = document.getElementById('roll-preview');
-    emailInput.addEventListener('input', () => {
-      const val = emailInput.value.trim();
-      const at = val.indexOf('@');
-      if (val.toLowerCase().endsWith('@vvitu.ac.in') && at > 0) {
-        const extracted = val.slice(0, at).toUpperCase();
-        if (rollInput && !rollInput.dataset.touched) rollInput.value = extracted;
-        preview.textContent = `Roll number: ${extracted}`;
-        preview.style.color = 'var(--ok)';
-      } else {
-        preview.textContent = 'Must end with @vvitu.ac.in';
-        preview.style.color = 'var(--muted)';
+        secSelect.disabled = true;
+        retryRow.hidden = false;
       }
+    };
+
+    retryBtn.addEventListener('click', loadAuthConfig);
+    loadAuthConfig();
+
+    const updateEmailPreview = () => {
+      const val = emailInput.value.trim();
+      authSavedEmail = val;
+      if (authSignupRole === 'staff') {
+        if (!val) {
+          preview.textContent = 'Pre-approved staff email matched against the allowlist';
+          preview.className = 'field-hint';
+        } else if (isValidVvituEmail(val)) {
+          preview.textContent = 'Valid institutional domain — checked against staff allowlist';
+          preview.className = 'field-hint is-ok';
+        } else {
+          preview.textContent = 'Must be a valid @vvitu.ac.in address';
+          preview.className = 'field-hint is-error';
+        }
+        return;
+      }
+      if (isValidVvituEmail(val)) {
+        const extracted = val.slice(0, val.indexOf('@')).toUpperCase();
+        if (!rollInput.dataset.touched) {
+          rollInput.value = extracted;
+          preview.textContent = `Detected ID: ${extracted}`;
+          preview.className = 'field-hint is-ok';
+        } else if (rollInput.value.trim().toUpperCase() && rollInput.value.trim().toUpperCase() !== extracted) {
+          preview.textContent = `Email prefix (${extracted}) differs from entered roll number.`;
+          preview.className = 'field-hint';
+        } else {
+          preview.textContent = `Detected ID: ${extracted}`;
+          preview.className = 'field-hint is-ok';
+        }
+      } else {
+        if (!rollInput.dataset.touched) rollInput.value = '';
+        preview.textContent = val ? 'Must be a valid @vvitu.ac.in address' : 'Verified against the official college registry';
+        preview.className = val ? 'field-hint is-error' : 'field-hint';
+      }
+    };
+
+    emailInput.addEventListener('input', updateEmailPreview);
+    rollInput.addEventListener('input', () => {
+      rollInput.dataset.touched = '1';
+      const pos = rollInput.selectionStart;
+      rollInput.value = rollInput.value.toUpperCase();
+      if (pos !== null) rollInput.setSelectionRange(pos, pos);
+      updateEmailPreview();
     });
-    if (rollInput) rollInput.addEventListener('input', () => { rollInput.dataset.touched = '1'; });
+
+    const checkPwMatch = () => {
+      if (!cfInput.value) {
+        pwHint.textContent = '';
+        pwHint.className = 'field-hint';
+      } else if (pwInput.value === cfInput.value) {
+        pwHint.textContent = 'Passwords match.';
+        pwHint.className = 'field-hint is-ok';
+      } else {
+        pwHint.textContent = 'Passwords do not match.';
+        pwHint.className = 'field-hint is-error';
+      }
+    };
+    pwInput.addEventListener('input', checkPwMatch);
+    cfInput.addEventListener('input', checkPwMatch);
 
     signupForm.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -425,11 +948,16 @@ function renderAuthGate(mode = 'login', banner = null) {
       const email = String(fd.get('email') || '').trim();
       const password = String(fd.get('password') || '');
       const confirm = String(fd.get('confirm') || '');
-      if (!email.toLowerCase().endsWith('@vvitu.ac.in')) {
-        return renderAuthGate('signup', { ok: false, text: 'Only @vvitu.ac.in email addresses are allowed.' });
+      authSavedEmail = email;
+      if (!isValidVvituEmail(email)) {
+        setAuthBanner({ ok: false, text: 'Only valid @vvitu.ac.in email addresses are allowed.' });
+        emailInput.focus();
+        return;
       }
       if (password !== confirm) {
-        return renderAuthGate('signup', { ok: false, text: 'Passwords do not match.' });
+        setAuthBanner({ ok: false, text: 'Passwords do not match.' });
+        cfInput.focus();
+        return;
       }
       const suBtn = document.getElementById('su-submit-btn');
       if (suBtn) {
@@ -442,9 +970,9 @@ function renderAuthGate(mode = 'login', banner = null) {
           body: JSON.stringify({
             name: fd.get('name'),
             email,
-            roll_number: String(fd.get('roll_number') || '').trim().toUpperCase(),
-            branch: fd.get('branch'),
-            section_slug: fd.get('section_slug'),
+            roll_number: authSignupRole === 'staff' ? '' : String(fd.get('roll_number') || '').trim().toUpperCase(),
+            branch: authSignupRole === 'staff' ? '' : fd.get('branch'),
+            section_slug: authSignupRole === 'staff' ? '' : fd.get('section_slug'),
             password,
           }),
         });
@@ -452,8 +980,13 @@ function renderAuthGate(mode = 'login', banner = null) {
           ok: true,
           text: 'Account created! You can sign in now.',
         });
+        document.getElementById('sb-password')?.focus();
       } catch (err) {
-        renderAuthGate('signup', { ok: false, text: err.message });
+        setAuthBanner({ ok: false, text: err.message });
+        if (suBtn) {
+          suBtn.disabled = false;
+          suBtn.textContent = 'Create account';
+        }
       }
     });
   }
@@ -510,7 +1043,10 @@ function startLiveSync() {
       if (detectLiveUpdates(fresh)) {
         state = fresh;
         renderChrome();
-        renderTab();
+        if (['overview', 'announcements', 'assignments', 'materials'].includes(currentTab)) {
+          cancelAllHoldTimers();
+          renderTab();
+        }
       }
     } catch {
       // Ignore transient background poll errors
@@ -529,6 +1065,15 @@ function stopLiveSync() {
 }
 
 async function refresh(routeByRole = false) {
+  const recovery = parseRecoveryHash();
+  if (recovery) {
+    stopLiveSync();
+    authRecoveryToken = recovery;
+    history.replaceState(null, '', '#reset-password');
+    renderAuthGate('recovery');
+    return;
+  }
+
   const qs = timetableSectionFilter ? `?timetable_section=${encodeURIComponent(timetableSectionFilter)}` : '';
   try {
     state = await api(`/api/state${qs}`);
@@ -536,7 +1081,9 @@ async function refresh(routeByRole = false) {
     startLiveSync();
     if (sidebarEl) sidebarEl.hidden = false;
     if (topbarEl) topbarEl.hidden = false;
-    if (routeByRole || !location.hash) {
+    document.body.classList.remove('is-auth');
+    syncTopbarHeight();
+    if (routeByRole || !location.hash || location.hash === '#login' || location.hash === '#signup' || location.hash === '#reset-password') {
       currentTab = defaultTabForRole(state.user.role);
       location.hash = currentTab;
     }
@@ -544,8 +1091,8 @@ async function refresh(routeByRole = false) {
     renderTab();
   } catch (err) {
     stopLiveSync();
-    if (String(err.message).toLowerCase().includes('authentication required')) {
-      renderAuthGate();
+    if (err.status === 401 || String(err.message).toLowerCase().includes('authentication required')) {
+      renderAuthGate(location.hash === '#signup' ? 'signup' : 'login');
       return;
     }
     throw err;
@@ -567,10 +1114,13 @@ function renderChrome() {
     pages: 'Handbook',
     admin: 'Admin',
   };
-  if (crumbEl) crumbEl.textContent = tabTitles[currentTab] || 'Overview';
+  if (crumbEl) crumbEl.textContent = tabTitles[currentTab] || 'Home';
 
   document.querySelectorAll('.nav-link[data-tab]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.tab === currentTab);
+    const active = btn.dataset.tab === currentTab;
+    btn.classList.toggle('active', active);
+    if (active) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
   });
 
   const initials = String(state.user.name || state.user.email || 'U')
@@ -585,13 +1135,14 @@ function renderChrome() {
   document.getElementById('pm-email').textContent = state.user.email || '';
   document.getElementById('pm-role').textContent = `${ROLE_LABELS[state.user.role] || state.user.role} (Rank ${state.user.rank ?? ''})`;
   document.getElementById('pm-roll').textContent = state.user.roll_number || '—';
-  document.getElementById('pm-section').textContent = state.user.section_id ? sectionShort(state.user.section_id) : 'All';
+  document.getElementById('pm-section').textContent = state.user.section_id ? state.user.section_id.replace('sec-', 'Sec ').toUpperCase() : 'All';
 
+  const allSectionNames = (state.sections || []).map((s) => s.name.replace(/^Section\s+/i, '')).join(', ');
   const scope =
     state.user.role === 'main_admin' || state.user.role === 'faculty'
-      ? 'Sections A, B & C'
+      ? allSectionNames ? `Sections ${allSectionNames}` : 'All sections'
       : state.user.section_id
-        ? sectionShort(state.user.section_id)
+        ? state.user.section_id.replace('sec-', 'Sec ').toUpperCase()
         : 'VVITU';
   roleHintEl.textContent = `${ROLE_LABELS[state.user.role]} · ${scope}`;
 }
@@ -624,79 +1175,59 @@ function renderOverview() {
     const hrs = (new Date(a.due_at).getTime() - Date.now()) / 3600_000;
     return hrs >= 0 && hrs <= 48;
   });
-  const pinned = state.announcements.find((a) => a.is_pinned || a.urgency === 'urgent') || state.announcements[0] || null;
   const recentMaterials = state.materials.slice(0, 4);
   const latestAnnouncements = state.announcements.slice(0, 4);
-
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-  const firstName = (state.user.name || 'there').split(' ')[0];
+  const todayLabel = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' });
+  const isLive = Boolean(nextClass && isClassLiveNow(nextClass.entry));
 
   appEl.innerHTML = `
-    <div class="page-header" style="border-bottom:none;padding-bottom:8px;margin-bottom:20px">
+    <div class="page-header page-header-flush">
       <div>
-        <h1 class="page-title">${greeting}, ${esc(firstName)}</h1>
+        <h1 class="page-title">${todayLabel}</h1>
         <p class="page-subtitle">${ROLE_LABELS[state.user.role]} · ${sectionLabel}${state.user.roll_number ? ` · <span class="mono">${esc(state.user.roll_number)}</span>` : ''}</p>
       </div>
     </div>
 
-    <div class="summary-row">
-      <div class="stat">
-        <div class="stat-top">
-          <div class="stat-kicker">Next Class</div>
-          <span class="stat-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span>
-        </div>
-        <div class="stat-value">${nextClass ? esc(nextClass.entry.subject_name) : 'No more classes'}</div>
-        <div class="stat-meta">${nextClass ? `${esc(nextClass.label)} · <span class="mono">${esc(nextClass.entry.start_time)}</span>` : 'Done for today'}</div>
+    <div class="today-strip ${isLive ? 'is-live' : ''}">
+      <div class="today-strip-main">
+        <div class="item-meta" style="margin:0">${isLive ? 'In class now' : nextClass ? 'Next class' : 'Today’s schedule'}</div>
+        <h2 class="today-strip-title">${nextClass ? esc(nextClass.entry.subject_name) : 'No remaining classes today'}</h2>
+        <div class="today-strip-meta">${nextClass ? `${esc(nextClass.label)} · <span class="mono">${esc(nextClass.entry.start_time)} – ${esc(nextClass.entry.end_time)}</span>` : 'Check the full weekly timetable for upcoming sessions.'}</div>
       </div>
-      <div class="stat" style="cursor:pointer" id="jump-due48">
-        <div class="stat-top">
-          <div class="stat-kicker">Active Assignments</div>
-          <span class="stat-icon warn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 2.5 2.5L16 9"/></svg></span>
-        </div>
-        <div class="stat-value">${activeAssignments.length} ${activeAssignments.length === 1 ? 'assignment' : 'assignments'}</div>
-        <div class="stat-meta">${due48.length ? `${due48.length} due within 48h · ${esc(due48[0].title)}` : activeAssignments.length ? esc(activeAssignments[0].title) : 'All caught up'}</div>
-      </div>
-      <div class="stat" style="cursor:pointer" id="jump-pinned">
-        <div class="stat-top">
-          <div class="stat-kicker">Latest Notice</div>
-          <span class="stat-icon ok"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l18-5v12L3 14v-3Z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg></span>
-        </div>
-        <div class="stat-value">${pinned ? esc(pinned.title) : 'None yet'}</div>
-        <div class="stat-meta">${pinned ? `${esc(pinned.author_name)} · ${fmtDate(pinned.created_at)}` : 'No active notices'}</div>
-      </div>
+      <button type="button" class="btn" id="jump-timetable">View timetable</button>
     </div>
 
     <div class="two-col">
       <section class="section">
         <div class="section-head-row">
-          <h2 class="section-heading">Recent Materials</h2>
-          <button type="button" class="section-link" id="jump-mats">View all →</button>
+          <h2 class="section-heading">Assignments (${activeAssignments.length} open)</h2>
+          <button type="button" class="section-link" id="jump-due48">View all</button>
         </div>
         <div class="panel">
           ${
-            recentMaterials.length
-              ? `<ul class="list">${recentMaterials
+            activeAssignments.length
+              ? `<ul class="list">${activeAssignments
+                  .slice(0, 4)
                   .map(
-                    (m) => `
+                    (a) => `
                 <li class="list-item">
                   <div class="item-top">
-                    <h3 class="item-title"><a href="${esc(safeUrl(m.url))}" target="_blank" rel="noreferrer">${esc(m.title)}</a></h3>
-                    <span class="tag">${esc(m.kind)}</span>
+                    <h3 class="item-title">${esc(a.title)}</h3>
+                    ${dueBadge(a)}
                   </div>
-                  <div class="item-meta">${esc(m.subject_name)}${m.unit ? ` · ${esc(m.unit)}` : ''} · Updated ${fmtDate(m.created_at)}</div>
+                  <div class="item-meta">${esc(a.subject_code)} · ${fmtRelative(a.due_at)}${due48.includes(a) ? ' · Due within 48h' : ''}</div>
                 </li>`
                   )
                   .join('')}</ul>`
-              : `<div class="empty">No materials published yet.</div>`
+              : `<div class="empty">No open assignments for your section.</div>`
           }
         </div>
       </section>
 
       <section class="section">
         <div class="section-head-row">
-          <h2 class="section-heading">Latest Announcements</h2>
-          <button type="button" class="section-link" id="jump-anns">View all →</button>
+          <h2 class="section-heading">Announcements</h2>
+          <button type="button" class="section-link" id="jump-anns">View all</button>
         </div>
         <div class="panel">
           ${
@@ -710,9 +1241,11 @@ function renderOverview() {
                     ${
                       a.urgency === 'urgent'
                         ? `<span class="tag tag-urgent">Urgent</span>`
-                        : a.is_pinned
-                          ? `<span class="tag tag-accent">Pinned</span>`
-                          : `<span class="mono" style="font-size:11.5px">${fmtDate(a.created_at)}</span>`
+                        : a.urgency === 'important'
+                          ? `<span class="tag tag-warn">Important</span>`
+                          : a.is_pinned
+                            ? `<span class="tag tag-accent">Pinned</span>`
+                            : `<span class="mono meta-date">${fmtDate(a.created_at)}</span>`
                     }
                   </div>
                   <p class="item-body">${esc(a.body)}</p>
@@ -725,33 +1258,57 @@ function renderOverview() {
         </div>
       </section>
     </div>
+
+    <section class="section">
+      <div class="section-head-row">
+        <h2 class="section-heading">Recent Materials</h2>
+        <button type="button" class="section-link" id="jump-mats">View all</button>
+      </div>
+      <div class="panel">
+        ${
+          recentMaterials.length
+            ? `<ul class="list">${recentMaterials
+                .map(
+                  (m) => `
+              <li class="list-item">
+                <div class="item-top">
+                  <h3 class="item-title"><a ${extLinkAttrs(m.url)}>${esc(m.title)}</a></h3>
+                  <span class="tag">${esc(m.kind)}</span>
+                </div>
+                <div class="item-meta">${esc(m.subject_name)}${m.unit ? ` · ${esc(m.unit)}` : ''} · Updated ${fmtDate(m.created_at)}</div>
+              </li>`
+                )
+                .join('')}</ul>`
+            : `<div class="empty">No materials published yet.</div>`
+        }
+      </div>
+    </section>
   `;
 
+  document.getElementById('jump-timetable')?.addEventListener('click', () => {
+    currentTab = 'timetable';
+    location.hash = 'timetable';
+    renderChrome();
+    renderTab(true);
+  });
   document.getElementById('jump-mats')?.addEventListener('click', () => {
     currentTab = 'materials';
     location.hash = 'materials';
     renderChrome();
-    renderTab();
+    renderTab(true);
   });
   document.getElementById('jump-anns')?.addEventListener('click', () => {
     currentTab = 'announcements';
     location.hash = 'announcements';
     renderChrome();
-    renderTab();
+    renderTab(true);
   });
-
   document.getElementById('jump-due48')?.addEventListener('click', () => {
     assignmentStatusFilter = 'pending';
     currentTab = 'assignments';
     location.hash = 'assignments';
     renderChrome();
-    renderTab();
-  });
-  document.getElementById('jump-pinned')?.addEventListener('click', () => {
-    currentTab = 'announcements';
-    location.hash = 'announcements';
-    renderChrome();
-    renderTab();
+    renderTab(true);
   });
 }
 
@@ -811,138 +1368,160 @@ function renderMaterials() {
               <div class="field">
                 <label for="mat-file">Upload file (optional — PDF, PPTX, DOCX, image, max 25 MB)</label>
                 <input id="mat-file" class="input" type="file" accept=".pdf,.pptx,.docx,.png,.jpg,.jpeg,.webp" />
-                <span id="mat-upload-status" class="item-meta" style="margin-top:2px"></span>
+                <span id="mat-upload-status" class="field-hint" role="status" aria-live="polite"></span>
               </div>
               <div class="field">
                 <label for="mat-url">URL (auto-filled on upload, or paste link)</label>
                 <input id="mat-url" class="input" name="url" type="url" placeholder="https://..." required />
               </div>
-              <div class="field">
-                <label>Target sections</label>
+              <fieldset class="field-group">
+                <legend>Target sections</legend>
                 <div class="checks">${sectionCheckboxes()}</div>
-              </div>
-              <div><button class="btn btn-primary" type="submit">Publish</button></div>
+              </fieldset>
+              <div><button id="mat-submit-btn" class="btn btn-primary" type="submit">Publish</button></div>
             </form>
           </details>`
         : ''
     }
 
     <div class="sticky-filters">
-      <div class="filter-bar" style="margin-bottom:8px">
-        <input id="page-search" class="input" type="search" placeholder="Search materials (⌘K)" value="${esc(searchQuery)}" style="max-width:240px" />
-        <button class="pill ${materialSubjectFilter === 'all' ? 'active' : ''}" data-sub="all">All subjects</button>
+      <div class="filter-bar" role="group" aria-label="Filter materials by subject">
+        <input id="page-search" class="input search-input" type="search" aria-label="Search materials" placeholder="Search materials" value="${esc(searchQuery)}" />
+        <button type="button" class="pill ${materialSubjectFilter === 'all' ? 'active' : ''}" aria-pressed="${materialSubjectFilter === 'all'}" data-sub="all">All subjects</button>
         ${state.subjects
           .map(
             (s) =>
-              `<button class="pill ${materialSubjectFilter === s.id ? 'active' : ''}" data-sub="${esc(s.id)}">${esc(s.name)}</button>`
+              `<button type="button" class="pill ${materialSubjectFilter === s.id ? 'active' : ''}" aria-pressed="${materialSubjectFilter === s.id}" data-sub="${esc(s.id)}">${esc(s.name)}</button>`
           )
           .join('')}
       </div>
-      <div class="filter-bar" style="margin-bottom:0">
-        ${['all', 'pdf', 'slides', 'lab', 'notes']
+      <div class="filter-bar" role="group" aria-label="Filter materials by type and unit">
+        ${['all', 'pdf', 'slides', 'lab', 'notes', 'link']
           .map(
             (t) =>
-              `<button class="pill ${materialTypeFilter === t ? 'active' : ''}" data-mtype="${t}">${t === 'all' ? 'All types' : t === 'lab' ? 'Lab Code' : t.toUpperCase()}</button>`
+              `<button type="button" class="pill ${materialTypeFilter === t ? 'active' : ''}" aria-pressed="${materialTypeFilter === t}" data-mtype="${t}">${t === 'all' ? 'All types' : t === 'lab' ? 'Lab Code' : t.toUpperCase()}</button>`
           )
           .join('')}
         ${units
           .map(
             (u) =>
-              `<button class="pill ${materialUnitFilter === u ? 'active' : ''}" data-munit="${esc(u)}">${esc(u)}</button>`
+              `<button type="button" class="pill ${materialUnitFilter === u ? 'active' : ''}" aria-pressed="${materialUnitFilter === u}" data-munit="${esc(u)}">${esc(u)}</button>`
           )
           .join('')}
       </div>
     </div>
 
-    <div class="panel">
-      ${
-        visible.length
-          ? `<ul class="list">${visible
-              .map(
-                (m) => `
-            <li class="list-item">
-              <div class="item-top">
-                <h3 class="item-title"><a href="${esc(safeUrl(m.url))}" target="_blank" rel="noreferrer">${esc(m.title)}</a></h3>
-                <div class="tags">
-                  <span class="tag">${esc(m.kind)}</span>
-                  ${m.can_delete ? `<button class="btn-ghost-danger" data-del-material="${esc(m.id)}">Hold to remove</button>` : ''}
-                </div>
-              </div>
-              <div class="item-meta">${esc(m.subject_name)} · ${m.section_ids.map(sectionShort).join(', ')} · ${esc(m.uploaded_by_name)}</div>
-            </li>`
-              )
-              .join('')}</ul>`
-          : `<div class="empty">No materials match this filter.</div>`
-      }
-    </div>
+    <div class="panel" id="materials-list-panel"></div>
   `;
+
+  const renderMaterialRows = () => {
+    const panel = document.getElementById('materials-list-panel');
+    if (!panel) return;
+    const query = searchQuery.trim().toLowerCase();
+    const list = state.materials.filter((m) => {
+      if (materialSubjectFilter !== 'all' && m.subject_id !== materialSubjectFilter) return false;
+      if (materialTypeFilter !== 'all' && String(m.kind || '').toLowerCase() !== materialTypeFilter) return false;
+      if (materialUnitFilter !== 'all' && m.unit !== materialUnitFilter) return false;
+      if (query && !`${m.title} ${m.subject_name} ${m.unit || ''} ${m.kind}`.toLowerCase().includes(query)) return false;
+      return true;
+    });
+    panel.innerHTML = list.length
+      ? `<ul class="list">${list
+          .map(
+            (m) => `
+        <li class="list-item">
+          <div class="item-top">
+            <h3 class="item-title"><a ${extLinkAttrs(m.url)}>${esc(m.title)}</a></h3>
+            <div class="tags">
+              <span class="tag">${esc(m.kind)}</span>
+              ${m.can_delete ? `<button type="button" class="btn-ghost-danger" data-del-material="${esc(m.id)}" aria-label="Hold 1 second to remove ${esc(m.title)}">Hold to remove</button>` : ''}
+            </div>
+          </div>
+          <div class="item-meta">${esc(m.subject_name)}${m.unit ? ` · ${esc(m.unit)}` : ''} · ${m.section_ids.map(sectionShort).join(', ')} · ${esc(m.uploaded_by_name)}</div>
+        </li>`
+          )
+          .join('')}</ul>`
+      : `<div class="empty">No materials match this filter.</div>`;
+
+    bindHoldToDelete('[data-del-material]', async (btn) => {
+      try {
+        await api(`/api/materials/${btn.dataset.delMaterial}`, { method: 'DELETE' });
+        showToast('Material removed');
+        await refresh();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  };
+  renderMaterialRows();
 
   const searchEl = document.getElementById('page-search');
   if (searchEl) {
     searchEl.addEventListener('input', () => {
       searchQuery = searchEl.value;
-      const pos = searchEl.selectionStart;
-      renderMaterials();
-      const next = document.getElementById('page-search');
-      if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+      renderMaterialRows();
     });
   }
 
   appEl.querySelectorAll('[data-mtype]').forEach((btn) =>
     btn.addEventListener('click', () => {
       materialTypeFilter = btn.dataset.mtype;
-      renderMaterials();
+      appEl.querySelectorAll('[data-mtype]').forEach((b) => {
+        const active = b.dataset.mtype === materialTypeFilter;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', String(active));
+      });
+      renderMaterialRows();
     })
   );
 
   appEl.querySelectorAll('[data-munit]').forEach((btn) =>
     btn.addEventListener('click', () => {
       materialUnitFilter = materialUnitFilter === btn.dataset.munit ? 'all' : btn.dataset.munit;
-      renderMaterials();
+      appEl.querySelectorAll('[data-munit]').forEach((b) => {
+        const active = b.dataset.munit === materialUnitFilter;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', String(active));
+      });
+      renderMaterialRows();
     })
   );
 
   appEl.querySelectorAll('[data-sub]').forEach((btn) =>
     btn.addEventListener('click', () => {
       materialSubjectFilter = btn.dataset.sub;
-      renderMaterials();
+      appEl.querySelectorAll('[data-sub]').forEach((b) => {
+        const active = b.dataset.sub === materialSubjectFilter;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', String(active));
+      });
+      renderMaterialRows();
     })
   );
-
-  bindHoldToDelete('[data-del-material]', async (btn) => {
-    try {
-      await api(`/api/materials/${btn.dataset.delMaterial}`, { method: 'DELETE' });
-      showToast('Material removed');
-      await refresh();
-    } catch (err) {
-      showToast(err.message, true);
-    }
-  });
 
   const form = document.getElementById('material-form');
   if (form) {
     const fileInput = document.getElementById('mat-file');
     const urlInput = document.getElementById('mat-url');
     const statusEl = document.getElementById('mat-upload-status');
+    const submitBtn = document.getElementById('mat-submit-btn');
     if (fileInput) {
       fileInput.addEventListener('change', async () => {
         const file = fileInput.files?.[0];
         if (!file) return;
         statusEl.textContent = `Uploading ${file.name}...`;
-        statusEl.style.color = 'var(--muted)';
-        const fd = new FormData();
-        fd.append('bucket', 'materials');
-        fd.append('file', file);
+        statusEl.className = 'field-hint';
+        if (submitBtn) submitBtn.disabled = true;
         try {
-          const res = await fetch('/api/storage/upload', { method: 'POST', body: fd });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || `Upload failed (${res.status})`);
+          const data = await uploadFile(file, 'materials');
           urlInput.value = data.url;
           statusEl.textContent = `Uploaded: ${file.name}`;
-          statusEl.style.color = 'var(--ok)';
+          statusEl.className = 'field-hint is-ok';
         } catch (err) {
           statusEl.textContent = err.message;
-          statusEl.style.color = 'var(--danger)';
+          statusEl.className = 'field-hint is-error';
+        } finally {
+          if (submitBtn) submitBtn.disabled = false;
         }
       });
     }
@@ -950,6 +1529,15 @@ function renderMaterials() {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(form);
+      const sectionIds = fd.getAll('section_ids');
+      if (sectionIds.length === 0) {
+        showToast('Select at least one target section.', true);
+        return;
+      }
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span><span>Publishing…</span>';
+      }
       try {
         await api('/api/materials', {
           method: 'POST',
@@ -959,22 +1547,30 @@ function renderMaterials() {
             unit: fd.get('unit') || '',
             title: fd.get('title'),
             url: fd.get('url'),
-            section_ids: fd.getAll('section_ids'),
+            section_ids: sectionIds,
           }),
         });
         showToast('Material published');
         await refresh();
       } catch (err) {
         showToast(err.message, true);
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Publish';
+        }
       }
     });
   }
 }
 
+let announcementsVisibleCount = 10;
+
 function renderAnnouncements() {
   const canPost = state.user.role !== 'student';
   const pinned = state.announcements.filter((a) => a.is_pinned || a.urgency === 'urgent');
   const regular = state.announcements.filter((a) => !a.is_pinned && a.urgency !== 'urgent');
+  const regularVisible = regular.slice(0, announcementsVisibleCount);
+  const remainingRegular = regular.length - regularVisible.length;
 
   const renderAnnList = (items) =>
     items
@@ -987,7 +1583,8 @@ function renderAnnouncements() {
           ${a.urgency === 'urgent' ? `<span class="tag tag-urgent">Urgent</span>` : a.urgency === 'important' ? `<span class="tag tag-warn">Important</span>` : ''}
           ${a.is_pinned ? `<span class="tag tag-accent">Pinned</span>` : ''}
           ${a.section_ids.map((s) => `<span class="tag">${sectionShort(s)}</span>`).join('')}
-          ${a.can_delete ? `<button class="btn-ghost-danger" data-del-ann="${esc(a.id)}">Hold to remove</button>` : ''}
+          ${a.can_delete ? `<button type="button" class="btn-edit" data-edit-ann="${esc(a.id)}" aria-label="Edit ${esc(a.title)}">Edit</button>` : ''}
+          ${a.can_delete ? `<button type="button" class="btn-ghost-danger" data-del-ann="${esc(a.id)}" aria-label="Hold 1 second to remove ${esc(a.title)}">Hold to remove</button>` : ''}
         </div>
       </div>
       <p class="item-body">${esc(a.body)}</p>
@@ -1026,15 +1623,15 @@ function renderAnnouncements() {
                     <option value="urgent">Urgent / Exam Circular</option>
                   </select>
                 </div>
-                <div class="field" style="justify-content:flex-end">
-                  <label class="check" style="padding:8px 0"><input type="checkbox" name="is_pinned" value="1" /> Pin to top</label>
+                <div class="field field-end">
+                  <label class="check check-padded"><input type="checkbox" name="is_pinned" value="1" /> Pin to top</label>
                 </div>
               </div>
-              <div class="field">
-                <label>Target sections</label>
+              <fieldset class="field-group">
+                <legend>Target sections</legend>
                 <div class="checks">${sectionCheckboxes()}</div>
-              </div>
-              <div><button class="btn btn-primary" type="submit">Post notice</button></div>
+              </fieldset>
+              <div><button id="ann-submit-btn" class="btn btn-primary" type="submit">Post notice</button></div>
             </form>
           </details>`
         : ''
@@ -1052,10 +1649,75 @@ function renderAnnouncements() {
     <section class="section">
       <h2 class="section-heading">${pinned.length ? 'Routine Updates' : 'All Announcements'}</h2>
       <div class="panel">
-        ${regular.length ? `<ul class="list">${renderAnnList(regular)}</ul>` : `<div class="empty">${pinned.length ? 'No routine updates yet.' : 'No announcements for your section.'}</div>`}
+        ${regularVisible.length ? `<ul class="list">${renderAnnList(regularVisible)}</ul>${remainingRegular > 0 ? `<div class="load-more-row"><button type="button" class="btn" id="ann-load-more">Show ${Math.min(10, remainingRegular)} more (${remainingRegular} remaining)</button></div>` : ''}` : `<div class="empty">${pinned.length ? 'No routine updates yet.' : 'No announcements for your section.'}</div>`}
       </div>
     </section>
   `;
+
+  const loadMoreAnnBtn = appEl.querySelector('#ann-load-more');
+  if (loadMoreAnnBtn) {
+    loadMoreAnnBtn.addEventListener('click', () => {
+      announcementsVisibleCount += 10;
+      renderAnnouncements();
+    });
+  }
+
+  appEl.querySelectorAll('[data-edit-ann]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const a = state.announcements.find((x) => x.id === btn.dataset.editAnn);
+      if (!a) return;
+      openModal('Edit announcement', `
+        <form class="form auth-form" id="edit-ann-form">
+          <div class="field">
+            <label for="ea-title">Title</label>
+            <input id="ea-title" class="input" name="title" value="${esc(a.title)}" required />
+          </div>
+          <div class="field">
+            <label for="ea-body">Message</label>
+            <textarea id="ea-body" class="textarea" name="body" required>${esc(a.body)}</textarea>
+          </div>
+          <div class="form-row">
+            <div class="field">
+              <label for="ea-urgency">Priority</label>
+              <select id="ea-urgency" class="select" name="urgency">
+                <option value="normal" ${a.urgency === 'normal' ? 'selected' : ''}>Routine update</option>
+                <option value="important" ${a.urgency === 'important' ? 'selected' : ''}>Important</option>
+                <option value="urgent" ${a.urgency === 'urgent' ? 'selected' : ''}>Urgent / Exam Circular</option>
+              </select>
+            </div>
+            <div class="field field-end">
+              <label class="check check-padded"><input type="checkbox" name="is_pinned" value="1" ${a.is_pinned ? 'checked' : ''} /> Pin to top</label>
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn" id="ea-cancel">Cancel</button>
+            <button type="submit" class="btn btn-primary">Save changes</button>
+          </div>
+        </form>
+      `);
+      document.getElementById('ea-cancel')?.addEventListener('click', closeModal);
+      document.getElementById('edit-ann-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          await api(`/api/announcements/${encodeURIComponent(a.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              title: fd.get('title'),
+              body: fd.get('body'),
+              urgency: fd.get('urgency'),
+              is_pinned: Boolean(fd.get('is_pinned')),
+            }),
+          });
+          closeModal();
+          showToast('Announcement updated');
+          await refresh();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+    })
+  );
 
   bindHoldToDelete('[data-del-ann]', async (btn) => {
     try {
@@ -1072,6 +1734,16 @@ function renderAnnouncements() {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(form);
+      const sectionIds = fd.getAll('section_ids');
+      if (sectionIds.length === 0) {
+        showToast('Select at least one target section.', true);
+        return;
+      }
+      const btn = document.getElementById('ann-submit-btn');
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span><span>Posting…</span>';
+      }
       try {
         await api('/api/announcements', {
           method: 'POST',
@@ -1080,13 +1752,17 @@ function renderAnnouncements() {
             body: fd.get('body'),
             urgency: fd.get('urgency') || 'normal',
             is_pinned: Boolean(fd.get('is_pinned')),
-            section_ids: fd.getAll('section_ids'),
+            section_ids: sectionIds,
           }),
         });
         showToast('Announcement posted');
         await refresh();
       } catch (err) {
         showToast(err.message, true);
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Post notice';
+        }
       }
     });
   }
@@ -1150,25 +1826,25 @@ function renderAssignments() {
                   <input id="asg-form-url" class="input" name="form_url" type="url" placeholder="https://docs.google.com/forms/..." />
                 </div>
               </div>
-              <div class="field">
-                <label>Target sections</label>
+              <fieldset class="field-group">
+                <legend>Target sections</legend>
                 <div class="checks">${sectionCheckboxes()}</div>
-              </div>
+              </fieldset>
               <div><button class="btn btn-primary" type="submit">Create assignment</button></div>
             </form>
           </details>`
         : ''
     }
 
-    <div class="filter-bar">
-      <button class="pill ${assignmentStatusFilter === 'all' ? 'active' : ''}" data-asg-filter="all">All</button>
-      <button class="pill ${assignmentStatusFilter === 'pending' ? 'active' : ''}" data-asg-filter="pending">${isStudentLike ? 'Pending' : 'Has ungraded'}</button>
-      <button class="pill ${assignmentStatusFilter === 'graded' ? 'active' : ''}" data-asg-filter="graded">Graded</button>
+    <div class="filter-bar" role="group" aria-label="Filter assignments by status">
+      <button type="button" class="pill ${assignmentStatusFilter === 'all' ? 'active' : ''}" aria-pressed="${assignmentStatusFilter === 'all'}" data-asg-filter="all">All</button>
+      <button type="button" class="pill ${assignmentStatusFilter === 'pending' ? 'active' : ''}" aria-pressed="${assignmentStatusFilter === 'pending'}" data-asg-filter="pending">${isStudentLike ? 'Pending' : 'Has ungraded'}</button>
+      <button type="button" class="pill ${assignmentStatusFilter === 'graded' ? 'active' : ''}" aria-pressed="${assignmentStatusFilter === 'graded'}" data-asg-filter="graded">Graded</button>
     </div>
 
     <div class="panel">
-      ${
-        state.assignments.filter((a) => {
+      ${(() => {
+        const filteredAsg = state.assignments.filter((a) => {
           if (assignmentStatusFilter === 'pending') {
             return isStudentLike ? !a.my_submission : a.submissions.some((s) => s.marks === null);
           }
@@ -1176,17 +1852,9 @@ function renderAssignments() {
             return isStudentLike ? a.my_submission?.marks !== null && a.my_submission?.marks !== undefined : a.submissions.some((s) => s.marks !== null);
           }
           return true;
-        }).length
-          ? `<ul class="list">${state.assignments
-              .filter((a) => {
-                if (assignmentStatusFilter === 'pending') {
-                  return isStudentLike ? !a.my_submission : a.submissions.some((s) => s.marks === null);
-                }
-                if (assignmentStatusFilter === 'graded') {
-                  return isStudentLike ? a.my_submission?.marks !== null && a.my_submission?.marks !== undefined : a.submissions.some((s) => s.marks !== null);
-                }
-                return true;
-              })
+        });
+        return filteredAsg.length
+          ? `<ul class="list">${filteredAsg
               .map(
                 (a) => `
             <li class="list-item ${a.is_checked ? 'item-done' : ''}">
@@ -1199,13 +1867,13 @@ function renderAssignments() {
                   ${dueBadge(a)}
                   <span class="tag">${a.max_marks} pts</span>
                   <span class="tag mono">${esc(a.subject_code)}</span>
-                  ${a.can_delete ? `<button class="btn-ghost-danger" data-del-asg="${esc(a.id)}">Hold to remove</button>` : ''}
+                  ${a.can_delete ? `<button type="button" class="btn-ghost-danger" data-del-asg="${esc(a.id)}" aria-label="Hold 1 second to remove ${esc(a.title)}">Hold to remove</button>` : ''}
                 </div>
               </div>
               <div class="item-meta">${fmtRelative(a.due_at)} · ${a.section_ids.map(sectionShort).join(', ')}</div>
               <p class="item-body">${esc(a.instructions)}</p>
-              <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
-                ${a.form_url ? `<a class="btn btn-primary" href="${esc(safeUrl(a.form_url))}" target="_blank" rel="noreferrer">Open Google Form ↗</a>` : ''}
+              <div class="action-row">
+                ${a.form_url ? `<a class="btn btn-primary" ${extLinkAttrs(a.form_url)}>Open Google Form</a>` : ''}
                 <button type="button" class="btn" data-ics-asg="${esc(a.id)}">Add to Calendar (.ics)</button>
               </div>
 
@@ -1214,16 +1882,16 @@ function renderAssignments() {
                   ? a.mode === 'offline'
                     ? `<div class="submission-box">
                         <div class="item-top">
-                          <strong style="font-size:12.5px">Offline assignment</strong>
+                          <strong class="sub-box-label">Offline assignment</strong>
                           <span class="tag tag-ok">Active</span>
                         </div>
-                        <div class="item-meta" style="margin-top:4px">No online upload required — submit directly in class by ${fmtDate(a.due_at)}.</div>
+                        <div class="item-meta sub-box-hint">No online upload required — submit directly in class by ${fmtDate(a.due_at)}.</div>
                       </div>`
                     : `<div class="submission-box">
                         ${
                           a.my_submission
                             ? `<div class="item-top">
-                                <strong style="font-size:12.5px">Your submission</strong>
+                                <strong class="sub-box-label">Your submission</strong>
                                 ${
                                   a.my_submission.marks !== null
                                     ? `<span class="tag tag-ok">Graded: ${a.my_submission.marks} / ${a.max_marks}</span>`
@@ -1234,10 +1902,15 @@ function renderAssignments() {
                               ${a.my_submission.feedback ? `<div class="item-meta">Feedback: ${esc(a.my_submission.feedback)}</div>` : ''}`
                             : `<form class="submit-form" data-asg-id="${esc(a.id)}">
                                 <div class="field">
-                                  <label>Write your response</label>
-                                  <textarea class="textarea" name="answer_text" placeholder="Type your answer here..." required></textarea>
+                                  <label for="ans-${esc(a.id)}">Write your response</label>
+                                  <textarea id="ans-${esc(a.id)}" class="textarea" name="answer_text" placeholder="Summarize your answer or paste a link..." required></textarea>
                                 </div>
-                                <div style="margin-top:8px"><button class="btn btn-primary" type="submit">Submit response</button></div>
+                                <div class="field sub-submit-row">
+                                  <label for="ans-file-${esc(a.id)}">Attach file (optional — PDF, DOCX, ZIP, image, max 20 MB)</label>
+                                  <input id="ans-file-${esc(a.id)}" class="input" type="file" data-sub-file="${esc(a.id)}" accept=".pdf,.docx,.zip,.png,.jpg,.jpeg,.webp" />
+                                  <span id="ans-file-status-${esc(a.id)}" class="field-hint" role="status" aria-live="polite"></span>
+                                </div>
+                                <div class="sub-submit-row"><button class="btn btn-primary" type="submit">Submit response</button></div>
                               </form>`
                         }
                       </div>`
@@ -1247,7 +1920,7 @@ function renderAssignments() {
               ${
                 a.can_grade
                   ? `<div class="submission-box">
-                      <div style="font-size:12px;font-weight:600;color:#52525b;margin-bottom:6px">
+                      <div class="sub-count">
                         Submissions (${a.submissions.length})
                       </div>
                       ${
@@ -1255,9 +1928,9 @@ function renderAssignments() {
                           ? a.submissions
                               .map(
                                 (s) => `
-                            <div style="padding:10px 0;border-top:1px solid var(--border)">
+                            <div class="sub-row">
                               <div class="item-top">
-                                <strong style="font-size:13px">${esc(s.student_name)} <span class="mono" style="font-weight:400">${esc(s.roll_number || '')} · ${sectionShort(s.section_id)}</span></strong>
+                                <strong class="sub-student">${esc(s.student_name)} <span class="mono sub-meta-inline">${esc(s.roll_number || '')} · ${sectionShort(s.section_id)}</span></strong>
                                 ${
                                   s.marks !== null
                                     ? `<span class="tag tag-ok">${s.marks} / ${a.max_marks}</span>`
@@ -1268,7 +1941,7 @@ function renderAssignments() {
                               <form class="grade-form" data-sub-id="${esc(s.id)}">
                                 <div class="field">
                                   <label for="fb-${esc(s.id)}">Feedback</label>
-                                  <textarea id="fb-${esc(s.id)}" class="textarea" style="min-height:56px" name="feedback" placeholder="Brief feedback...">${esc(s.feedback || '')}</textarea>
+                                  <textarea id="fb-${esc(s.id)}" class="textarea textarea-sm" name="feedback" placeholder="Brief feedback...">${esc(s.feedback || '')}</textarea>
                                 </div>
                                 <div class="grade-controls">
                                   <div class="marks-group">
@@ -1290,20 +1963,46 @@ function renderAssignments() {
             </li>`
               )
               .join('')}</ul>`
-          : `<div class="empty">No assignments available.</div>`
-      }
+          : `<div class="empty">No assignments available.</div>`;
+      })()}
     </div>
   `;
 
   appEl.querySelectorAll('[data-check-asg]').forEach((chk) =>
     chk.addEventListener('change', async () => {
+      const prev = !chk.checked;
+      const item = chk.closest('.list-item');
+      if (item) item.classList.toggle('item-done', chk.checked);
       try {
         const res = await api(`/api/assignments/${chk.dataset.checkAsg}/toggle-check`, { method: 'POST' });
         const target = state.assignments.find((x) => x.id === chk.dataset.checkAsg);
         if (target) target.is_checked = res.is_checked;
-        renderAssignments();
+        chk.checked = Boolean(res.is_checked);
+        if (item) item.classList.toggle('item-done', Boolean(res.is_checked));
       } catch (err) {
+        chk.checked = prev;
+        if (item) item.classList.toggle('item-done', prev);
         showToast(err.message, true);
+      }
+    })
+  );
+
+  appEl.querySelectorAll('[data-sub-file]').forEach((input) =>
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      const id = input.dataset.subFile;
+      const status = document.getElementById(`ans-file-status-${id}`);
+      const textarea = document.getElementById(`ans-${id}`);
+      if (status) { status.textContent = `Uploading ${file.name}...`; status.className = 'field-hint'; }
+      try {
+        const data = await uploadFile(file, 'submissions');
+        if (textarea) {
+          textarea.value = textarea.value.trim() ? `${textarea.value.trim()}\nAttachment: ${data.url}` : `Attachment: ${data.url}`;
+        }
+        if (status) { status.textContent = `Attached: ${file.name}`; status.className = 'field-hint is-ok'; }
+      } catch (err) {
+        if (status) { status.textContent = err.message; status.className = 'field-hint is-error'; }
       }
     })
   );
@@ -1408,7 +2107,7 @@ function renderTimetable() {
       </div>
       ${
         canSwitchSection
-          ? `<div class="filter-bar" style="margin:0">
+          ? `<div class="filter-bar filter-bar-flush">
               ${state.sections
                 .map(
                   (s) =>
@@ -1422,14 +2121,14 @@ function renderTimetable() {
 
     ${
       state.timetable_pdf
-        ? `<div class="panel" style="padding:14px 18px;margin-bottom:18px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        ? `<div class="panel tt-pdf-card">
             <div>
-              <div style="font-weight:500;font-size:14px">${esc(state.timetable_pdf.title || 'Official Timetable (PDF)')}</div>
+              <div class="tt-pdf-title">${esc(state.timetable_pdf.title || 'Official Timetable (PDF)')}</div>
               <div class="item-meta">Updated ${fmtDate(state.timetable_pdf.updated_at)}</div>
             </div>
             <div class="tags">
-              <a class="btn btn-primary" href="${esc(safeUrl(state.timetable_pdf.pdf_url))}" target="_blank" rel="noreferrer">Open PDF ↗</a>
-              ${canSwitchSection ? `<button class="btn-ghost-danger" id="del-tt-pdf">Hold to remove</button>` : ''}
+              <a class="btn btn-primary" ${extLinkAttrs(state.timetable_pdf.pdf_url)}>Open PDF</a>
+              ${canSwitchSection ? `<button type="button" class="btn-ghost-danger" id="del-tt-pdf" aria-label="Hold 1 second to remove timetable PDF">Hold to remove</button>` : ''}
             </div>
           </div>`
         : ''
@@ -1447,13 +2146,13 @@ function renderTimetable() {
               <div class="field">
                 <label for="tt-pdf-file">Upload PDF (optional, max 25 MB)</label>
                 <input id="tt-pdf-file" class="input" type="file" accept=".pdf,application/pdf" />
-                <span id="tt-pdf-status" class="item-meta" style="margin-top:2px"></span>
+                <span id="tt-pdf-status" class="field-hint" role="status" aria-live="polite"></span>
               </div>
               <div class="field">
                 <label for="tt-pdf-url">PDF URL (auto-filled on upload, or paste link)</label>
                 <input id="tt-pdf-url" class="input" name="pdf_url" type="url" value="${esc(state.timetable_pdf?.pdf_url || '')}" placeholder="https://.../timetable.pdf" required />
               </div>
-              <div><button class="btn btn-primary" type="submit">Save timetable PDF</button></div>
+              <div><button id="tt-pdf-submit-btn" class="btn btn-primary" type="submit">Save timetable PDF</button></div>
             </form>
           </details>`
         : ''
@@ -1502,45 +2201,46 @@ function renderTimetable() {
         : ''
     }
 
-    <div class="filter-bar">
-      ${['all', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri']
-        .map(
-          (d) =>
-            `<button class="pill ${timetableDayFilter === d ? 'active' : ''}" data-tt-day="${d}">${d === 'all' ? 'All days' : d}</button>`
-        )
-        .join('')}
-      <span style="flex:1"></span>
-      ${['all', 'batch a', 'batch b']
-        .map(
-          (b) =>
-            `<button class="pill ${timetableBatchFilter === b ? 'active' : ''}" data-tt-batch="${b}">${b === 'all' ? 'All batches' : b === 'batch a' ? 'Batch A' : 'Batch B'}</button>`
-        )
-        .join('')}
+    <div class="filter-bar filter-bar-split">
+      <div class="filter-row-group" role="group" aria-label="Filter timetable by day">
+        ${['all', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri']
+          .map(
+            (d) =>
+              `<button type="button" class="pill ${timetableDayFilter === d ? 'active' : ''}" aria-pressed="${timetableDayFilter === d}" data-tt-day="${d}">${d === 'all' ? 'All days' : d}</button>`
+          )
+          .join('')}
+      </div>
+      <div class="filter-row-group" role="group" aria-label="Filter timetable by batch">
+        ${['all', 'batch a', 'batch b']
+          .map(
+            (b) =>
+              `<button type="button" class="pill ${timetableBatchFilter === b ? 'active' : ''}" aria-pressed="${timetableBatchFilter === b}" data-tt-batch="${b}">${b === 'all' ? 'All batches' : b === 'batch a' ? 'Batch A' : 'Batch B'}</button>`
+          )
+          .join('')}
+      </div>
     </div>
 
-    ${
-      state.timetable.filter((t) => {
+    ${(() => {
+      const filteredSlots = state.timetable.filter((t) => {
         if (timetableDayFilter !== 'all' && t.day !== timetableDayFilter) return false;
         if (timetableBatchFilter !== 'all' && !`${t.room} ${t.subject_name}`.toLowerCase().includes(timetableBatchFilter)) return false;
         return true;
-      }).length
+      });
+      return filteredSlots.length
         ? `<div class="table-wrap"><table class="tt">
+            <caption class="sr-only">Class timetable schedule</caption>
             <thead>
               <tr>
-                <th>Day</th>
-                <th>Time</th>
-                <th>Subject</th>
-                <th>Faculty</th>
-                <th>Room</th>
+                <th scope="col">Day</th>
+                <th scope="col">Time</th>
+                <th scope="col">Subject</th>
+                <th scope="col">Faculty</th>
+                <th scope="col">Room</th>
+                ${canSwitchSection ? '<th scope="col"><span class="sr-only">Actions</span></th>' : ''}
               </tr>
             </thead>
             <tbody>
-              ${state.timetable
-                .filter((t) => {
-                  if (timetableDayFilter !== 'all' && t.day !== timetableDayFilter) return false;
-                  if (timetableBatchFilter !== 'all' && !`${t.room} ${t.subject_name}`.toLowerCase().includes(timetableBatchFilter)) return false;
-                  return true;
-                })
+              ${filteredSlots
                 .map((t) => {
                   const live = isClassLiveNow(t);
                   return `
@@ -1550,13 +2250,14 @@ function renderTimetable() {
                   <td>${esc(t.subject_name)} <span class="mono">(${esc(t.subject_code)})</span></td>
                   <td>${esc(t.faculty_name)}</td>
                   <td class="mono">${esc(t.room)}</td>
+                  ${canSwitchSection ? `<td><button type="button" class="btn-ghost-danger" data-del-tt="${esc(t.id)}" aria-label="Hold 1 second to remove ${esc(t.subject_code)} slot on ${esc(t.day)}">Hold to remove</button></td>` : ''}
                 </tr>`;
                 })
                 .join('')}
             </tbody>
           </table></div>`
-        : `<div class="panel empty">No classes match this day / batch filter.</div>`
-    }
+        : `<div class="panel empty">No classes match this day / batch filter.</div>`;
+    })()}
   `;
 
   appEl.querySelectorAll('[data-tt-day]').forEach((btn) =>
@@ -1580,6 +2281,16 @@ function renderTimetable() {
     })
   );
 
+  bindHoldToDelete('[data-del-tt]', async (btn) => {
+    try {
+      await api(`/api/timetable/${encodeURIComponent(btn.dataset.delTt)}`, { method: 'DELETE' });
+      showToast('Timetable slot removed');
+      await refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
   bindHoldToDelete('#del-tt-pdf', async () => {
     try {
       await api(`/api/timetable/pdf/${encodeURIComponent(state.timetable_section_id)}`, { method: 'DELETE' });
@@ -1595,31 +2306,34 @@ function renderTimetable() {
     const fileInput = document.getElementById('tt-pdf-file');
     const urlInput = document.getElementById('tt-pdf-url');
     const statusEl = document.getElementById('tt-pdf-status');
+    const submitBtn = document.getElementById('tt-pdf-submit-btn');
     if (fileInput) {
       fileInput.addEventListener('change', async () => {
         const file = fileInput.files?.[0];
         if (!file) return;
         statusEl.textContent = `Uploading ${file.name}...`;
-        statusEl.style.color = 'var(--muted)';
-        const fd = new FormData();
-        fd.append('bucket', 'materials');
-        fd.append('file', file);
+        statusEl.className = 'field-hint';
+        if (submitBtn) submitBtn.disabled = true;
         try {
-          const res = await fetch('/api/storage/upload', { method: 'POST', body: fd });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || `Upload failed (${res.status})`);
+          const data = await uploadFile(file, 'materials');
           urlInput.value = data.url;
           statusEl.textContent = `Uploaded: ${file.name}`;
-          statusEl.style.color = 'var(--ok)';
+          statusEl.className = 'field-hint is-ok';
         } catch (err) {
           statusEl.textContent = err.message;
-          statusEl.style.color = 'var(--danger)';
+          statusEl.className = 'field-hint is-error';
+        } finally {
+          if (submitBtn) submitBtn.disabled = false;
         }
       });
     }
     ttPdfForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(ttPdfForm);
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span><span>Saving…</span>';
+      }
       try {
         await api('/api/timetable/pdf', {
           method: 'POST',
@@ -1633,6 +2347,10 @@ function renderTimetable() {
         await refresh();
       } catch (err) {
         showToast(err.message, true);
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Save timetable PDF';
+        }
       }
     });
   }
@@ -1665,202 +2383,19 @@ function renderTimetable() {
 
 function renderPages() {
   const canEdit = state.user.role !== 'student';
-  const st = state.stack || {};
 
   appEl.innerHTML = `
     <div class="page-header">
       <div>
-        <h1 class="page-title">Pages</h1>
+        <h1 class="page-title">Handbook</h1>
         <p class="page-subtitle">Course handbook pages, policies, and guides.</p>
       </div>
     </div>
 
     ${
-      (state.user.rank || 0) >= 30
-        ? `<details class="composer">
-            <summary>System &amp; admin tools</summary>
-            <div style="padding:16px">
-              ${
-                state.user.role === 'main_admin'
-                  ? `<div class="stack-grid" style="margin-bottom:20px">
-                      <div class="stack-card"><div class="stack-label">Auth / OAuth</div><div class="stack-value">${esc(st.auth === 'supabase' ? 'supabase' : 'local')}</div></div>
-                      <div class="stack-card"><div class="stack-label">Database</div><div class="stack-value">${esc(st.db || 'tidb')}</div></div>
-                      <div class="stack-card"><div class="stack-label">Storage</div><div class="stack-value">${esc(st.storage || 'supabase-storage')}</div></div>
-                      <div class="stack-card"><div class="stack-label">CDN / CDS</div><div class="stack-value">${esc(st.cdn || 'supabase-cdn')}</div></div>
-                      <div class="stack-card"><div class="stack-label">CMS</div><div class="stack-value">${esc(st.cms || 'tidb-pages')}</div></div>
-                    </div>`
-                  : ''
-              }
-
-              <h2 class="section-heading">Rank Hierarchy &amp; Permissions</h2>
-              <div class="table-wrap" style="margin-bottom:20px">
-                <table class="tt">
-                  <thead>
-                    <tr>
-                      <th>Rank</th>
-                      <th>Role</th>
-                      <th>Scope</th>
-                      <th>Capabilities</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${(state.role_meta || [])
-                      .map(
-                        (r) => `
-                      <tr class="${r.role === state.user.role ? 'row-active' : ''}">
-                        <td class="mono"><strong>${r.rank}</strong></td>
-                        <td><strong>${esc(r.label)}</strong>${r.role === state.user.role ? ' <span class="tag tag-ok">You</span>' : ''}</td>
-                        <td>${esc(r.scope)}</td>
-                        <td style="color:#3f3f46">${esc(r.capabilities)}</td>
-                      </tr>`
-                      )
-                      .join('')}
-                  </tbody>
-                </table>
-              </div>
-
-              ${
-                state.user.role === 'main_admin'
-                  ? `<h2 class="section-heading">Add Subject</h2>
-                    <form class="form" id="subject-form" style="padding:0;margin-bottom:24px">
-                      <div class="form-row">
-                        <div class="field">
-                          <label for="sub-code">Subject code</label>
-                          <input id="sub-code" class="input" name="code" placeholder="e.g. AI301" required />
-                        </div>
-                        <div class="field">
-                          <label for="sub-name">Subject name</label>
-                          <input id="sub-name" class="input" name="name" placeholder="e.g. Machine Learning" required />
-                        </div>
-                      </div>
-                      <div class="field">
-                        <label for="sub-faculty">Assigned faculty / owner</label>
-                        <select id="sub-faculty" class="select" name="faculty_id">
-                          ${state.users.map((u) => `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.email)})</option>`).join('')}
-                        </select>
-                      </div>
-                      <div><button class="btn btn-primary" type="submit">Add subject</button></div>
-                    </form>`
-                  : ''
-              }
-
-              <h2 class="section-heading">Pre-Approve Position (CR / Faculty / HOD / Principal)</h2>
-              <form class="form" id="allowlist-form" style="padding:0;margin-bottom:18px">
-                <div class="form-row">
-                  <div class="field">
-                    <label for="al-email">College email (@vvitu.ac.in)</label>
-                    <input id="al-email" class="input" name="email" type="email" placeholder="faculty@vvitu.ac.in" required />
-                  </div>
-                  <div class="field">
-                    <label for="al-role">Position</label>
-                    <select id="al-role" class="select" name="role" required>
-                      ${(state.role_meta || [])
-                        .filter((r) => r.rank < (state.user.rank || 0))
-                        .map((r) => `<option value="${esc(r.role)}">${esc(r.label)} (Rank ${r.rank})</option>`)
-                        .join('')}
-                    </select>
-                  </div>
-                </div>
-                <div class="field">
-                  <label for="al-section">Section (optional for HOD/Principal/Faculty)</label>
-                  <select id="al-section" class="select" name="section_id">
-                    <option value="">All sections / none</option>
-                    ${state.sections.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}
-                  </select>
-                </div>
-                <div><button class="btn btn-primary" type="submit">Approve position</button></div>
-              </form>
-
-              <h2 class="section-heading">Authorized Allowlist (${(state.allowlist || []).length})</h2>
-              <div class="table-wrap">
-                ${
-                  state.allowlist?.length
-                    ? `<table class="tt">
-                        <thead>
-                          <tr>
-                            <th>Email</th>
-                            <th>Role</th>
-                            <th>Section</th>
-                            <th>Status</th>
-                            <th></th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          ${state.allowlist
-                            .map(
-                              (a) => `
-                            <tr>
-                              <td>${esc(a.email)}</td>
-                              <td><strong>${esc(ROLE_LABELS[a.role] || a.role)}</strong></td>
-                              <td class="mono">${a.section_id ? sectionShort(a.section_id) : 'All'}</td>
-                              <td>${a.claimed_at ? '<span class="tag tag-ok">Claimed</span>' : '<span class="tag tag-warn">Pending</span>'}</td>
-                              <td><button type="button" class="btn-ghost-danger" data-del-allow="${esc(a.email)}">Revoke</button></td>
-                            </tr>`
-                            )
-                            .join('')}
-                        </tbody>
-                      </table>`
-                    : `<div class="empty" style="padding:18px">No pre-approved positions yet.</div>`
-                }
-              </div>
-
-              ${
-                (state.user.rank || 0) >= 35
-                  ? `<h2 class="section-heading" style="margin-top:24px">Bulk Import Roster / Positions (CSV)</h2>
-                    <form class="form" id="bulk-allow-form" style="padding:0;margin-bottom:20px">
-                      <div class="field">
-                        <label for="bulk-csv">One per line: <code>email,role,section</code> (e.g. <code>2025dambt10001@vvitu.ac.in,student,a</code>)</label>
-                        <textarea id="bulk-csv" class="textarea" name="csv" placeholder="2025dambt10001@vvitu.ac.in,student,a&#10;hod.aiml@vvitu.ac.in,hod," style="min-height:84px;font-family:'JetBrains Mono',monospace;font-size:12px" required></textarea>
-                      </div>
-                      <div style="display:flex;gap:8px;flex-wrap:wrap">
-                        <button class="btn btn-primary" type="submit">Import CSV</button>
-                        ${state.user.role === 'main_admin' ? `<a class="btn" href="/api/admin/backup" target="_blank" rel="noreferrer">Download DB Backup (.json)</a>` : ''}
-                      </div>
-                    </form>
-
-                    <h2 class="section-heading" style="margin-top:24px">Recent Audit Log (${(state.audit_logs || []).length})</h2>
-                    <div class="table-wrap">
-                      ${
-                        state.audit_logs?.length
-                          ? `<table class="tt">
-                              <thead>
-                                <tr>
-                                  <th>When</th>
-                                  <th>Actor</th>
-                                  <th>Action</th>
-                                  <th>Target</th>
-                                  <th>Detail</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                ${state.audit_logs
-                                  .map(
-                                    (log) => `
-                                  <tr>
-                                    <td class="mono">${fmtDate(log.created_at)}</td>
-                                    <td>${esc(log.actor_email)}</td>
-                                    <td><span class="tag">${esc(log.action)}</span></td>
-                                    <td class="mono">${esc(log.target)}</td>
-                                    <td>${esc(log.detail || '—')}</td>
-                                  </tr>`
-                                  )
-                                  .join('')}
-                              </tbody>
-                            </table>`
-                          : `<div class="empty" style="padding:18px">No administrative events recorded yet.</div>`
-                      }
-                    </div>`
-                  : ''
-              }
-            </div>
-          </details>`
-        : ''
-    }
-
-    ${
       canEdit
         ? `<details class="composer">
-            <summary>New CMS page</summary>
+            <summary>New handbook page</summary>
             <form class="form" id="cms-form">
               <div class="form-row">
                 <div class="field">
@@ -1881,9 +2416,9 @@ function renderPages() {
               </div>
               <div class="field">
                 <label for="cms-body">Content</label>
-                <textarea id="cms-body" class="textarea" name="body" style="min-height:110px" placeholder="Write page content..." required></textarea>
+                <textarea id="cms-body" class="textarea textarea-lg" name="body" placeholder="Write page content..." required></textarea>
               </div>
-              <div><button class="btn btn-primary" type="submit">Save page</button></div>
+              <div><button id="cms-submit-btn" class="btn btn-primary" type="submit">Save page</button></div>
             </form>
           </details>`
         : ''
@@ -1900,11 +2435,12 @@ function renderPages() {
                 <h3 class="item-title">${esc(p.title)}</h3>
                 <div class="tags">
                   <span class="tag ${p.status === 'published' ? 'tag-ok' : 'tag-warn'}">${esc(p.status)}</span>
-                  ${p.can_edit ? `<button class="btn-ghost-danger" data-del-page="${esc(p.id)}">Hold to remove</button>` : ''}
+                  ${p.can_edit ? `<button type="button" class="btn-edit" data-edit-page="${esc(p.id)}" aria-label="Edit ${esc(p.title)}">Edit</button>` : ''}
+                  ${p.can_edit ? `<button type="button" class="btn-ghost-danger" data-del-page="${esc(p.id)}" aria-label="Hold 1 second to remove ${esc(p.title)}">Hold to remove</button>` : ''}
                 </div>
               </div>
               ${p.summary ? `<div class="item-meta">${esc(p.summary)}</div>` : ''}
-              <p class="item-body" style="white-space:pre-line">${esc(p.body)}</p>
+              <p class="item-body pre-line">${esc(p.body)}</p>
               <div class="item-meta">/${esc(p.slug)} · ${esc(p.author_name)} · ${fmtDate(p.updated_at)}</div>
             </li>`
               )
@@ -1913,6 +2449,63 @@ function renderPages() {
       }
     </div>
   `;
+
+  appEl.querySelectorAll('[data-edit-page]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const p = (state.cms_pages || []).find((x) => x.id === btn.dataset.editPage);
+      if (!p) return;
+      openModal('Edit handbook page', `
+        <form class="form auth-form" id="edit-page-form">
+          <div class="form-row">
+            <div class="field">
+              <label for="ep-title">Title</label>
+              <input id="ep-title" class="input" name="title" value="${esc(p.title)}" required />
+            </div>
+            <div class="field">
+              <label for="ep-status">Status</label>
+              <select id="ep-status" class="select" name="status">
+                <option value="published" ${p.status === 'published' ? 'selected' : ''}>Published</option>
+                <option value="draft" ${p.status === 'draft' ? 'selected' : ''}>Draft</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="ep-summary">Summary</label>
+            <input id="ep-summary" class="input" name="summary" value="${esc(p.summary || '')}" />
+          </div>
+          <div class="field">
+            <label for="ep-body">Content</label>
+            <textarea id="ep-body" class="textarea textarea-lg" name="body" required>${esc(p.body)}</textarea>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn" id="ep-cancel">Cancel</button>
+            <button type="submit" class="btn btn-primary">Save changes</button>
+          </div>
+        </form>
+      `);
+      document.getElementById('ep-cancel')?.addEventListener('click', closeModal);
+      document.getElementById('edit-page-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          await api(`/api/cms/pages/${encodeURIComponent(p.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              title: fd.get('title'),
+              summary: fd.get('summary'),
+              body: fd.get('body'),
+              status: fd.get('status'),
+            }),
+          });
+          closeModal();
+          showToast('Handbook page updated');
+          await refresh();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+    })
+  );
 
   bindHoldToDelete('[data-del-page]', async (btn) => {
     try {
@@ -1924,83 +2517,16 @@ function renderPages() {
     }
   });
 
-  bindHoldToDelete('[data-del-allow]', async (btn) => {
-    try {
-      await api(`/api/admin/allowlist/${encodeURIComponent(btn.dataset.delAllow)}`, { method: 'DELETE' });
-      showToast('Pre-approval revoked');
-      await refresh();
-    } catch (err) {
-      showToast(err.message, true);
-    }
-  });
-
-  const bulkForm = document.getElementById('bulk-allow-form');
-  if (bulkForm) {
-    bulkForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const fd = new FormData(bulkForm);
-      try {
-        const res = await api('/api/admin/allowlist/bulk', {
-          method: 'POST',
-          body: JSON.stringify({ csv: fd.get('csv') }),
-        });
-        showToast(`Imported ${res.imported} row(s) (${res.skipped} skipped)`);
-        await refresh();
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    });
-  }
-
-  const allowForm = document.getElementById('allowlist-form');
-  if (allowForm) {
-    allowForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const fd = new FormData(allowForm);
-      try {
-        const res = await api('/api/admin/allowlist', {
-          method: 'POST',
-          body: JSON.stringify({
-            email: fd.get('email'),
-            role: fd.get('role'),
-            section_id: fd.get('section_id') || null,
-          }),
-        });
-        showToast(res.immediate ? 'User promoted immediately' : 'Position pre-approved for signup');
-        await refresh();
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    });
-  }
-
-  const subjectForm = document.getElementById('subject-form');
-  if (subjectForm) {
-    subjectForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const fd = new FormData(subjectForm);
-      try {
-        await api('/api/subjects', {
-          method: 'POST',
-          body: JSON.stringify({
-            code: fd.get('code'),
-            name: fd.get('name'),
-            faculty_id: fd.get('faculty_id'),
-          }),
-        });
-        showToast('Subject added');
-        await refresh();
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    });
-  }
-
   const form = document.getElementById('cms-form');
   if (form) {
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(form);
+      const btn = document.getElementById('cms-submit-btn');
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span><span>Saving…</span>';
+      }
       try {
         await api('/api/cms/pages', {
           method: 'POST',
@@ -2015,6 +2541,10 @@ function renderPages() {
         await refresh();
       } catch (err) {
         showToast(err.message, true);
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Save page';
+        }
       }
     });
   }
@@ -2029,6 +2559,7 @@ function renderAdmin() {
   const allowlist = state.allowlist || [];
   const auditLogs = state.audit_logs || [];
   const canManageRoster = (state.user.rank || 0) >= 35;
+  const st = state.stack || {};
 
   appEl.innerHTML = `
     <div class="page-header">
@@ -2036,7 +2567,7 @@ function renderAdmin() {
         <h1 class="page-title">Registry &amp; Admin</h1>
         <p class="page-subtitle">Verified college student roster, staff approvals, subjects, and audit history.</p>
       </div>
-      ${state.user.role === 'main_admin' ? `<a class="btn" href="/api/admin/backup" target="_blank" rel="noreferrer">Download Backup (.json)</a>` : ''}
+      ${state.user.role === 'main_admin' ? `<a class="btn" href="/api/admin/backup" target="_blank" rel="noopener noreferrer">Download Backup (.json)</a>` : ''}
     </div>
 
     <div class="summary-row">
@@ -2105,28 +2636,135 @@ function renderAdmin() {
             <form class="form" id="bulk-student-form">
               <div class="field">
                 <label for="st-csv">One per line: <code>roll_number,full_name,branch,section,email</code></label>
-                <textarea id="st-csv" class="textarea mono" name="csv" placeholder="2025DAMBT10001,Student Name,CSE (AI & ML),a,2025dambt10001@vvitu.ac.in" style="min-height:92px" required></textarea>
+                <textarea id="st-csv" class="textarea mono textarea-md" name="csv" placeholder="2025DAMBT10001,Student Name,CSE (AI & ML),a,2025dambt10001@vvitu.ac.in" required></textarea>
               </div>
               <div><button class="btn btn-primary" type="submit">Import students</button></div>
             </form>
+          </details>
+
+          <details class="composer">
+            <summary>Pre-approve position (CR / Faculty / HOD / Principal)</summary>
+            <form class="form" id="allowlist-form">
+              <div class="form-row">
+                <div class="field">
+                  <label for="al-email">College email (@vvitu.ac.in)</label>
+                  <input id="al-email" class="input" name="email" type="email" placeholder="faculty@vvitu.ac.in" required />
+                </div>
+                <div class="field">
+                  <label for="al-role">Position</label>
+                  <select id="al-role" class="select" name="role" required>
+                    ${(state.role_meta || [])
+                      .filter((r) => r.rank < (state.user.rank || 0))
+                      .map((r) => `<option value="${esc(r.role)}">${esc(r.label)} (Rank ${r.rank})</option>`)
+                      .join('')}
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="al-section">Section (optional for HOD/Principal/Faculty)</label>
+                <select id="al-section" class="select" name="section_id">
+                  <option value="">All sections / none</option>
+                  ${state.sections.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}
+                </select>
+              </div>
+              <div><button class="btn btn-primary" type="submit">Approve position</button></div>
+            </form>
+          </details>
+
+          <details class="composer">
+            <summary>Bulk import positions (CSV)</summary>
+            <form class="form" id="bulk-allow-form">
+              <div class="field">
+                <label for="bulk-csv">One per line: <code>email,role,section</code> (e.g. <code>2025dambt10001@vvitu.ac.in,student,a</code>)</label>
+                <textarea id="bulk-csv" class="textarea mono textarea-md" name="csv" placeholder="2025dambt10001@vvitu.ac.in,student,a&#10;hod.aiml@vvitu.ac.in,hod," required></textarea>
+              </div>
+              <div><button class="btn btn-primary" type="submit">Import positions</button></div>
+            </form>
+          </details>
+
+          ${
+            state.user.role === 'main_admin'
+              ? `<details class="composer">
+                  <summary>Add subject</summary>
+                  <form class="form" id="subject-form">
+                    <div class="form-row">
+                      <div class="field">
+                        <label for="sub-code">Subject code</label>
+                        <input id="sub-code" class="input" name="code" placeholder="e.g. AI301" required />
+                      </div>
+                      <div class="field">
+                        <label for="sub-name">Subject name</label>
+                        <input id="sub-name" class="input" name="name" placeholder="e.g. Machine Learning" required />
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label for="sub-faculty">Assigned faculty / owner</label>
+                      <select id="sub-faculty" class="select" name="faculty_id">
+                        ${state.users.map((u) => `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.email)})</option>`).join('')}
+                      </select>
+                    </div>
+                    <div><button class="btn btn-primary" type="submit">Add subject</button></div>
+                  </form>
+                </details>`
+              : ''
+          }
+
+          <details class="composer">
+            <summary>System stack &amp; rank hierarchy</summary>
+            <div class="composer-body">
+              <p class="sys-summary-line">Backend: ${esc(st.auth === 'supabase' ? 'Supabase Auth' : 'Local Auth')} · ${esc(st.db || 'TiDB')} · ${esc(st.storage || 'Storage')}</p>
+              <div class="table-wrap">
+                <table class="tt">
+                  <caption class="sr-only">Rank hierarchy and permissions</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Rank</th>
+                      <th scope="col">Role</th>
+                      <th scope="col">Scope</th>
+                      <th scope="col">Capabilities</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${(state.role_meta || [])
+                      .map(
+                        (r) => `
+                      <tr class="${r.role === state.user.role ? 'row-active' : ''}">
+                        <td class="mono"><strong>${r.rank}</strong></td>
+                        <td><strong>${esc(r.label)}</strong>${r.role === state.user.role ? ' <span class="tag tag-ok">You</span>' : ''}</td>
+                        <td>${esc(r.scope)}</td>
+                        <td class="body-text">${esc(r.capabilities)}</td>
+                      </tr>`
+                      )
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </details>`
         : ''
     }
 
     <section class="section">
-      <h2 class="section-heading">Official Student Registry (${students.length})</h2>
-      <div class="table-wrap">
+      <div class="section-head-row">
+        <h2 class="section-heading">Official Student Registry (${students.length})</h2>
+        <div class="filter-row-group">
+          <input id="student-search" class="input search-input" type="search" aria-label="Search student registry" placeholder="Search roll no or name" />
+          ${students.length ? `<button type="button" class="btn" id="export-students-csv">Export CSV</button>` : ''}
+        </div>
+      </div>
+      <div class="table-wrap" id="student-table-wrap">
         ${
           students.length
             ? `<table class="tt">
+                <caption class="sr-only">Official student registry</caption>
                 <thead>
                   <tr>
-                    <th>Roll No</th>
-                    <th>Name</th>
-                    <th>Branch</th>
-                    <th>Section</th>
-                    <th>Status</th>
-                    ${canManageRoster ? '<th></th>' : ''}
+                    <th scope="col">Roll No</th>
+                    <th scope="col">Name</th>
+                    <th scope="col">Branch</th>
+                    <th scope="col">Section</th>
+                    <th scope="col">Status</th>
+                    ${canManageRoster ? '<th scope="col"><span class="sr-only">Actions</span></th>' : ''}
                   </tr>
                 </thead>
                 <tbody>
@@ -2139,7 +2777,7 @@ function renderAdmin() {
                       <td>${esc(s.branch)}</td>
                       <td class="mono">${sectionShort(s.section_id)}</td>
                       <td>${s.claimed_at ? '<span class="tag tag-ok">Verified</span>' : '<span class="tag">Unclaimed</span>'}</td>
-                      ${canManageRoster ? `<td><button type="button" class="btn-ghost-danger" data-del-student="${esc(s.roll_number)}">Hold to remove</button></td>` : ''}
+                      ${canManageRoster ? `<td><button type="button" class="btn-ghost-danger" data-del-student="${esc(s.roll_number)}" aria-label="Hold 1 second to remove student ${esc(s.roll_number)}">Hold to remove</button></td>` : ''}
                     </tr>`
                     )
                     .join('')}
@@ -2156,7 +2794,8 @@ function renderAdmin() {
         ${
           allowlist.length
             ? `<table class="tt">
-                <thead><tr><th>Email</th><th>Role</th><th>Section</th><th>Status</th><th></th></tr></thead>
+                <caption class="sr-only">Authorized staff positions</caption>
+                <thead><tr><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Section</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
                 <tbody>
                   ${allowlist
                     .map(
@@ -2166,7 +2805,7 @@ function renderAdmin() {
                       <td><strong>${esc(ROLE_LABELS[a.role] || a.role)}</strong></td>
                       <td class="mono">${a.section_id ? sectionShort(a.section_id) : 'All'}</td>
                       <td>${a.claimed_at ? '<span class="tag tag-ok">Active</span>' : '<span class="tag tag-warn">Pending</span>'}</td>
-                      <td><button type="button" class="btn-ghost-danger" data-del-allow="${esc(a.email)}">Hold to remove</button></td>
+                      <td><button type="button" class="btn-ghost-danger" data-del-allow="${esc(a.email)}" aria-label="Hold 1 second to remove ${esc(a.email)}">Hold to remove</button></td>
                     </tr>`
                     )
                     .join('')}
@@ -2180,12 +2819,16 @@ function renderAdmin() {
     ${
       canManageRoster
         ? `<section class="section">
-            <h2 class="section-heading">Recent Audit Log (${auditLogs.length})</h2>
-            <div class="table-wrap">
+            <div class="section-head-row">
+              <h2 class="section-heading">Recent Audit Log (${auditLogs.length})</h2>
+              <input id="audit-search" class="input search-input" type="search" aria-label="Search audit log" placeholder="Filter audit log" />
+            </div>
+            <div class="table-wrap" id="audit-table-wrap">
               ${
                 auditLogs.length
                   ? `<table class="tt">
-                      <thead><tr><th>Date</th><th>Actor</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead>
+                      <caption class="sr-only">Recent audit log</caption>
+                      <thead><tr><th scope="col">Date</th><th scope="col">Actor</th><th scope="col">Action</th><th scope="col">Target</th><th scope="col">Detail</th></tr></thead>
                       <tbody>
                         ${auditLogs
                           .map(
@@ -2208,6 +2851,22 @@ function renderAdmin() {
         : ''
     }
   `;
+
+  document.getElementById('export-students-csv')?.addEventListener('click', () => downloadStudentsCsv(students));
+
+  document.getElementById('student-search')?.addEventListener('input', (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    appEl.querySelectorAll('#student-table-wrap tbody tr').forEach((tr) => {
+      tr.hidden = Boolean(q && !tr.textContent.toLowerCase().includes(q));
+    });
+  });
+
+  document.getElementById('audit-search')?.addEventListener('input', (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    appEl.querySelectorAll('#audit-table-wrap tbody tr').forEach((tr) => {
+      tr.hidden = Boolean(q && !tr.textContent.toLowerCase().includes(q));
+    });
+  });
 
   document.getElementById('add-student-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2255,6 +2914,59 @@ function renderAdmin() {
     }
   });
 
+  document.getElementById('allowlist-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      const res = await api('/api/admin/allowlist', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: fd.get('email'),
+          role: fd.get('role'),
+          section_id: fd.get('section_id') || null,
+        }),
+      });
+      showToast(res.immediate ? 'User promoted immediately' : 'Position pre-approved for signup');
+      await refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  document.getElementById('bulk-allow-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      const res = await api('/api/admin/allowlist/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ csv: fd.get('csv') }),
+      });
+      showToast(`Imported ${res.imported} row(s) (${res.skipped} skipped)`);
+      await refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  document.getElementById('subject-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api('/api/subjects', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: fd.get('code'),
+          name: fd.get('name'),
+          faculty_id: fd.get('faculty_id'),
+        }),
+      });
+      showToast('Subject added');
+      await refresh();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
   bindHoldToDelete('[data-del-allow]', async (btn) => {
     try {
       await api(`/api/admin/allowlist/${encodeURIComponent(btn.dataset.delAllow)}`, { method: 'DELETE' });
@@ -2266,23 +2978,44 @@ function renderAdmin() {
   });
 }
 
-function renderTab() {
-  if (currentTab === 'materials') return renderMaterials();
-  if (currentTab === 'announcements') return renderAnnouncements();
-  if (currentTab === 'assignments') return renderAssignments();
-  if (currentTab === 'timetable') return renderTimetable();
-  if (currentTab === 'pages') return renderPages();
-  if (currentTab === 'admin') return renderAdmin();
-  currentTab = 'overview';
-  return renderOverview();
+function renderTab(focusHeading = false) {
+  cancelAllHoldTimers();
+  const titles = {
+    overview: 'Home',
+    materials: 'Materials',
+    announcements: 'Announcements',
+    assignments: 'Assignments',
+    timetable: 'Timetable',
+    pages: 'Handbook',
+    admin: 'Admin',
+  };
+  if (currentTab === 'materials') renderMaterials();
+  else if (currentTab === 'announcements') renderAnnouncements();
+  else if (currentTab === 'assignments') renderAssignments();
+  else if (currentTab === 'timetable') renderTimetable();
+  else if (currentTab === 'pages') renderPages();
+  else if (currentTab === 'admin') renderAdmin();
+  else {
+    currentTab = 'overview';
+    renderOverview();
+  }
+  document.title = `${titles[currentTab] || 'Home'} — ClassHub`;
+  if (focusHeading) {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    const h = appEl.querySelector('.page-title');
+    if (h) {
+      h.setAttribute('tabindex', '-1');
+      h.focus({ preventScroll: true });
+    }
+  }
 }
 
-document.querySelectorAll('.nav-link').forEach((btn) =>
+document.querySelectorAll('.nav-link[data-tab]').forEach((btn) =>
   btn.addEventListener('click', () => {
     currentTab = btn.dataset.tab;
     location.hash = currentTab;
     renderChrome();
-    renderTab();
+    renderTab(true);
   })
 );
 
@@ -2290,18 +3023,23 @@ signoutBtn.addEventListener('click', async () => {
   try {
     await api('/api/auth/logout', { method: 'POST' });
     stopLiveSync();
+    cancelAllHoldTimers();
     state = null;
     materialSubjectFilter = 'all';
     timetableSectionFilter = null;
-    location.hash = '';
-    renderAuthGate();
+    location.hash = 'login';
+    renderAuthGate('login');
   } catch (err) {
     showToast(err.message, true);
   }
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && state && !isUserEditing()) {
+  if (document.hidden) {
+    cancelAllHoldTimers();
+    return;
+  }
+  if (state && !isUserEditing()) {
     refresh();
   }
 });
@@ -2317,11 +3055,26 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('hashchange', () => {
+  const recovery = parseRecoveryHash();
+  if (recovery) {
+    stopLiveSync();
+    authRecoveryToken = recovery;
+    history.replaceState(null, '', '#reset-password');
+    renderAuthGate('recovery');
+    return;
+  }
+  if (!state) return;
   currentTab = (location.hash || '#overview').slice(1);
   renderChrome();
-  renderTab();
+  renderTab(true);
 });
 
 refresh().catch((err) => {
-  appEl.innerHTML = `<div class="panel empty">Failed to load ClassHub: ${esc(err.message)}</div>`;
+  appEl.innerHTML = `
+    <div class="panel empty">
+      <p class="boot-error-msg">Failed to load ClassHub: ${esc(err.message)}</p>
+      <button type="button" id="boot-retry-btn" class="btn btn-primary">Retry</button>
+    </div>
+  `;
+  document.getElementById('boot-retry-btn')?.addEventListener('click', () => location.reload());
 });

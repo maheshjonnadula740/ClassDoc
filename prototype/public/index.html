@@ -3,33 +3,38 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ClassHub — VVITU Academic Portal</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/style.css?v=3" />
+    <title>ClassHub — VVITU CSE (AI &amp; ML) Academic Portal</title>
+    <meta name="description" content="ClassHub is the verified academic portal for VVITU CSE (AI &amp; ML) Sections A, B, and C — timetable, course materials, assignments, and section announcements in one place." />
+    <meta property="og:title" content="ClassHub — VVITU CSE (AI &amp; ML) Academic Portal" />
+    <meta property="og:description" content="Timetable, notes, assignments, and section-targeted notices for VVITU CSE (AI &amp; ML) students, CRs, and faculty." />
+    <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#f5f5f5" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23111111'/%3E%3Cpath d='M9 11h14v2H9v-2Zm0 4h14v2H9v-2Zm0 4h9v2H9v-2Z' fill='%23ffffff'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/style.css?v=17" />
   </head>
   <body>
+    <a href="#main-content" class="skip-link">Skip to main content</a>
     <div class="shell" id="shell">
       <aside class="sidebar" id="sidebar" hidden>
         <a href="#overview" class="brand">
-          <span class="brand-mark" aria-hidden="true">C</span>
+          <span class="brand-mark" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg></span>
           <span>ClassHub</span>
         </a>
         <nav class="side-nav" id="nav" aria-label="Primary">
           <div class="nav-group-label">Menu</div>
-          <button data-tab="overview" class="nav-link active"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5Z"/></svg><span>Home</span></button>
-          <button data-tab="materials" class="nav-link"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg><span>Materials</span></button>
-          <button data-tab="assignments" class="nav-link"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 2.5 2.5L16 9"/></svg><span>Assignments</span></button>
-          <button data-tab="announcements" class="nav-link"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l18-5v12L3 14v-3Z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg><span>Announcements</span></button>
-          <button data-tab="timetable" class="nav-link"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>Timetable</span></button>
-          <button data-tab="pages" class="nav-link"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></svg><span>Handbook</span></button>
+          <button type="button" data-tab="overview" class="nav-link active" aria-current="page"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5Z"/></svg><span>Home</span></button>
+          <button type="button" data-tab="materials" class="nav-link"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg><span>Materials</span></button>
+          <button type="button" data-tab="assignments" class="nav-link"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 2.5 2.5L16 9"/></svg><span>Assignments</span></button>
+          <button type="button" data-tab="announcements" class="nav-link"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 11l18-5v12L3 14v-3Z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg><span>Announcements</span></button>
+          <button type="button" data-tab="timetable" class="nav-link"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>Timetable</span></button>
+          <button type="button" data-tab="pages" class="nav-link"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></svg><span>Handbook</span></button>
           <div class="nav-group-label" id="admin-group-label" hidden>Manage</div>
-          <button data-tab="admin" id="admin-nav-btn" class="nav-link" hidden><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Admin</span></button>
+          <button type="button" data-tab="admin" id="admin-nav-btn" class="nav-link" hidden><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Admin</span></button>
         </nav>
         <div class="sidebar-foot">
-          <div style="display:flex;align-items:center;gap:10px">
-            <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Toggle day and night mode" title="Toggle theme">
+          <div class="sidebar-theme-row">
+            <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Dark mode" aria-pressed="false" title="Toggle light and dark theme">
               <span class="theme-thumb" aria-hidden="true"></span>
             </button>
             <span id="theme-label" class="sidebar-foot-label">Light</span>
@@ -43,18 +48,21 @@
           <div class="topbar-inner">
             <div class="topbar-left">
               <a href="#overview" class="brand mobile-brand">
-                <span class="brand-mark" aria-hidden="true">C</span>
+                <span class="brand-mark" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg></span>
                 <span>ClassHub</span>
               </a>
-              <span id="crumb" class="crumb">Overview</span>
+              <nav aria-label="Breadcrumb" class="breadcrumb"><span class="crumb-root">ClassHub</span><span class="crumb-sep" aria-hidden="true">/</span><span id="crumb" class="crumb" aria-current="page">Home</span></nav>
             </div>
             <div class="account">
+              <button type="button" class="theme-toggle mobile-theme-toggle" data-theme-toggle aria-label="Dark mode" aria-pressed="false" title="Toggle light and dark theme">
+                <span class="theme-thumb" aria-hidden="true"></span>
+              </button>
               <div class="profile-wrap" id="profile-wrap">
-                <button type="button" id="profile-btn" class="profile-btn" aria-haspopup="true" aria-expanded="false">
-                  <span id="profile-avatar" class="profile-avatar">U</span>
+                <button type="button" id="profile-btn" class="profile-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu">
+                  <span id="profile-avatar" class="profile-avatar" aria-hidden="true">U</span>
                   <span id="profile-label" class="profile-label">Account</span>
                 </button>
-                <div id="profile-menu" class="profile-menu" hidden>
+                <div id="profile-menu" class="profile-menu" role="menu" aria-labelledby="profile-btn" hidden>
                   <div class="profile-head">
                     <div id="pm-name" class="pm-name"></div>
                     <div id="pm-email" class="pm-email"></div>
@@ -64,29 +72,28 @@
                     <div class="pm-row"><span>Roll No</span><strong id="pm-roll" class="mono"></strong></div>
                     <div class="pm-row"><span>Section</span><strong id="pm-section" class="mono"></strong></div>
                   </div>
-                  <button id="signout-btn" class="pm-signout" type="button">Sign out</button>
+                  <button id="change-pw-btn" class="pm-item" type="button" role="menuitem">Change password</button>
+                  <button id="signout-btn" class="pm-signout" type="button" role="menuitem">Sign out</button>
                 </div>
               </div>
             </div>
           </div>
           <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile navigation">
-            <button data-tab="overview" class="nav-link active">Overview</button>
-            <button data-tab="materials" class="nav-link">Materials</button>
-            <button data-tab="assignments" class="nav-link">Assignments</button>
-            <button data-tab="announcements" class="nav-link">Announcements</button>
-            <button data-tab="timetable" class="nav-link">Timetable</button>
-            <button data-tab="pages" class="nav-link">Handbook</button>
-            <button data-tab="admin" id="admin-mob-btn" class="nav-link" hidden>Admin</button>
+            <button type="button" data-tab="overview" class="nav-link active" aria-current="page">Home</button>
+            <button type="button" data-tab="materials" class="nav-link">Materials</button>
+            <button type="button" data-tab="assignments" class="nav-link">Assignments</button>
+            <button type="button" data-tab="announcements" class="nav-link">Announcements</button>
+            <button type="button" data-tab="timetable" class="nav-link">Timetable</button>
+            <button type="button" data-tab="pages" class="nav-link">Handbook</button>
+            <button type="button" data-tab="admin" id="admin-mob-btn" class="nav-link" hidden>Admin</button>
           </nav>
         </header>
 
-        <main class="container">
-          <div id="toast" class="toast" hidden></div>
+        <main id="main-content" class="container" tabindex="-1">
+          <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
           <div id="app">
-            <div class="skeleton-page">
-              <div class="skeleton sk-title"></div>
-              <div class="skeleton sk-sub"></div>
-              <div class="skeleton sk-panel" style="margin-top:24px"></div>
+            <div class="boot-loader" aria-busy="true" aria-label="Loading ClassHub">
+              <div class="skeleton sk-boot-card"></div>
             </div>
           </div>
         </main>
@@ -98,6 +105,10 @@
       </div>
     </div>
 
-    <script type="module" src="/app.js?v=3"></script>
+    <div id="modal-root" class="modal-backdrop" role="dialog" aria-modal="true" hidden>
+      <div class="panel modal-card" id="modal-card"></div>
+    </div>
+
+    <script type="module" src="/app.js?v=17"></script>
   </body>
 </html>
