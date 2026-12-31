@@ -10,7 +10,126 @@
  *  - SUPABASE_URL
  *  - SUPABASE_ANON_KEY
  *  - DATABASE_URL  (mysql://user:pass@host:4000/classhub)
+ * Optional Backblaze B2 secrets (replaces Supabase Storage when set):
+ *  - B2_KEY_ID
+ *  - B2_APPLICATION_KEY
+ *  - B2_BUCKET_NAME (set in wrangler.jsonc vars)
  */
+
+let _b2AuthCache = { keyId: null, bucketName: null, data: null, expiresAt: 0 };
+
+function b2Configured(env) {
+  return Boolean(env.B2_KEY_ID && env.B2_APPLICATION_KEY && env.B2_BUCKET_NAME);
+}
+
+function encodeB2Path(filePath) {
+  return filePath.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+}
+
+async function sha1Hex(arrayBuffer) {
+  const hash = await crypto.subtle.digest('SHA-1', arrayBuffer);
+  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function b2Authorize(env) {
+  const now = Date.now();
+  if (
+    _b2AuthCache.data &&
+    _b2AuthCache.keyId === env.B2_KEY_ID &&
+    _b2AuthCache.bucketName === env.B2_BUCKET_NAME &&
+    _b2AuthCache.expiresAt > now
+  ) {
+    return _b2AuthCache.data;
+  }
+
+  const basic = btoa(`${env.B2_KEY_ID}:${env.B2_APPLICATION_KEY}`);
+  const authRes = await fetch('https://api.backblazeb2.com/b2api/v3/b2_authorize_account', {
+    method: 'GET',
+    headers: { Authorization: `Basic ${basic}` },
+  });
+  const authData = await authRes.json().catch(() => ({}));
+  if (!authRes.ok || !authData.authorizationToken || !authData.apiInfo?.storageApi) {
+    throw new Error(authData.message || `Backblaze B2 auth failed (${authRes.status}).`);
+  }
+
+  const storageApi = authData.apiInfo.storageApi;
+  let bucketId = storageApi.bucketId || null;
+  if (!bucketId) {
+    const listRes = await fetch(`${storageApi.apiUrl}/b2api/v3/b2_list_buckets`, {
+      method: 'POST',
+      headers: { Authorization: authData.authorizationToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountId: authData.accountId, bucketName: env.B2_BUCKET_NAME }),
+    });
+    const listData = await listRes.json().catch(() => ({}));
+    if (!listRes.ok || !listData.buckets?.length) {
+      throw new Error(listData.message || `Backblaze B2 bucket "${env.B2_BUCKET_NAME}" not found or inaccessible.`);
+    }
+    bucketId = listData.buckets[0].bucketId;
+  }
+
+  const result = {
+    token: authData.authorizationToken,
+    apiUrl: storageApi.apiUrl,
+    downloadUrl: storageApi.downloadUrl,
+    bucketId,
+  };
+  _b2AuthCache = {
+    keyId: env.B2_KEY_ID,
+    bucketName: env.B2_BUCKET_NAME,
+    data: result,
+    expiresAt: now + 20 * 60 * 60 * 1000, // 20h (tokens valid for 24h)
+  };
+  return result;
+}
+
+async function b2UploadFile(env, fileName, buffer, contentType) {
+  const auth = await b2Authorize(env);
+  const upUrlRes = await fetch(`${auth.apiUrl}/b2api/v3/b2_get_upload_url`, {
+    method: 'POST',
+    headers: { Authorization: auth.token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ bucketId: auth.bucketId }),
+  });
+  const upUrlData = await upUrlRes.json().catch(() => ({}));
+  if (!upUrlRes.ok || !upUrlData.uploadUrl) {
+    throw new Error(upUrlData.message || `Backblaze B2 get_upload_url failed (${upUrlRes.status}).`);
+  }
+
+  const digest = await sha1Hex(buffer);
+  const uploadRes = await fetch(upUrlData.uploadUrl, {
+    method: 'POST',
+    headers: {
+      Authorization: upUrlData.authorizationToken,
+      'X-Bz-File-Name': encodeB2Path(fileName),
+      'Content-Type': contentType || 'b2/x-auto',
+      'X-Bz-Content-Sha1': digest,
+    },
+    body: buffer,
+  });
+  const uploadData = await uploadRes.json().catch(() => ({}));
+  if (!uploadRes.ok) {
+    throw new Error(uploadData.message || `Backblaze B2 upload failed (${uploadRes.status}).`);
+  }
+  return uploadData;
+}
+
+async function b2DownloadResponse(env, fileName, isPublicMaterial = false) {
+  const auth = await b2Authorize(env);
+  const url = `${auth.downloadUrl}/file/${encodeURIComponent(env.B2_BUCKET_NAME)}/${encodeB2Path(fileName)}`;
+  const res = await fetch(url, {
+    headers: { Authorization: auth.token },
+  });
+  if (!res.ok) return res;
+  const safeFile = (fileName.split('/').pop() || 'file').replace(/"/g, '');
+  const headers = new Headers();
+  headers.set('Content-Type', res.headers.get('Content-Type') || 'application/octet-stream');
+  headers.set('Content-Disposition', `inline; filename="${safeFile}"`);
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set(
+    'Cache-Control',
+    isPublicMaterial ? 'public, max-age=86400, s-maxage=604800' : 'private, max-age=60, no-transform'
+  );
+  return new Response(res.body, { status: 200, headers });
+}
 
 const ROLE_RANKS = { student: 10, cr_admin: 20, faculty: 30, hod: 35, principal: 38, main_admin: 40 };
 const ROLE_META = [
@@ -31,6 +150,7 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 };
 
 function withSecurityHeaders(response) {
@@ -88,7 +208,13 @@ async function tidbQuery(env, sql, params = []) {
     if (val === null || val === undefined) return 'NULL';
     if (typeof val === 'number') return Number.isFinite(val) ? String(val) : 'NULL';
     if (typeof val === 'boolean') return val ? '1' : '0';
-    return `'${String(val).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+    return `'${String(val)
+      .replace(/\\/g, '\\\\')
+      .replace(/'/g, "\\'")
+      .replace(/\0/g, '\\0')
+      .replace(/\n/g, '\\n')
+      .replace(/\r/g, '\\r')
+      .replace(/\x1a/g, '\\Z')}'`;
   });
 
   const res = await fetch(`https://http-${host}/v1beta/sql`, {
@@ -215,6 +341,14 @@ export default {
       return withSecurityHeaders(await env.ASSETS.fetch(req));
     }
 
+    // CSRF Origin guard for cookie-authenticated state-changing requests
+    if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method)) {
+      const origin = req.headers.get('origin');
+      if (origin && origin !== url.origin) {
+        return json({ error: 'Cross-origin request blocked.' }, 403);
+      }
+    }
+
     try {
       const domain = env.ALLOWED_EMAIL_DOMAIN || 'vvitu.ac.in';
 
@@ -222,22 +356,26 @@ export default {
         const sections = env.DATABASE_URL
           ? await tidbQuery(env, 'SELECT id, slug, name, semester FROM sections ORDER BY slug').catch(() => [])
           : [];
+        const branchRows = env.DATABASE_URL
+          ? await tidbQuery(env, 'SELECT DISTINCT branch FROM college_students WHERE branch IS NOT NULL AND branch != \'\' ORDER BY branch').catch(() => [])
+          : [];
+        const branches = branchRows.length > 0 ? branchRows.map((r) => r.branch) : ['CSE (AI & ML)'];
         return json({
           auth: env.SUPABASE_URL ? 'supabase' : 'unconfigured',
           allowed_email_domain: domain,
           demo_mode: false,
-          oauth_providers: ['google', 'github'],
           db: env.DATABASE_URL ? 'tidb' : 'unconfigured',
-          storage: 'supabase-storage',
-          cdn: 'supabase-cdn',
+          storage: b2Configured(env) ? 'backblaze-b2' : 'supabase-storage',
+          cdn: b2Configured(env) ? 'cloudflare-edge' : 'supabase-cdn',
           cms: 'tidb-pages',
           sections,
+          branches,
         });
       }
 
       if (req.method === 'GET' && pathname === '/api/health/tidb') {
-        const rows = await tidbQuery(env, 'SELECT 1 AS ok, VERSION() AS version');
-        return json({ ok: true, tidb: rows[0] });
+        await tidbQuery(env, 'SELECT 1 AS ok');
+        return json({ ok: true });
       }
 
       if (req.method === 'POST' && pathname === '/api/auth/signup') {
@@ -260,13 +398,20 @@ export default {
           if (!rollNumber || !branch || !sectionId) {
             return json({ error: 'Roll number, branch, and section are required.' }, 400);
           }
+          const emailRoll = rollFromEmail(email);
+          if (!emailRoll || emailRoll !== rollNumber) {
+            return json({ error: `Roll number must match your college email prefix (${emailRoll || 'invalid'}).` }, 403);
+          }
           const reg = await tidbQuery(
             env,
-            'SELECT roll_number, full_name, branch, section_id FROM college_students WHERE UPPER(roll_number) = ? LIMIT 1',
+            'SELECT roll_number, full_name, branch, section_id, claimed_at FROM college_students WHERE UPPER(roll_number) = ? LIMIT 1',
             [rollNumber]
           );
           if (reg.length === 0) {
             return json({ error: `Roll number ${rollNumber} is not in the official college registry. Ask your admin to add it first.` }, 403);
+          }
+          if (reg[0].claimed_at) {
+            return json({ error: `Roll number ${rollNumber} has already been claimed. Sign in instead or contact your admin.` }, 409);
           }
           if (reg[0].section_id !== sectionId) {
             return json({ error: `Section mismatch for ${rollNumber}. Please select your registered section.` }, 403);
@@ -341,7 +486,40 @@ export default {
         return json({ ok: true, message: `Password reset email requested for ${email}. Check your inbox (and spam/quarantine).` });
       }
 
+      if (req.method === 'POST' && pathname === '/api/auth/update-password') {
+        const body = await req.json().catch(() => ({}));
+        const accessToken = String(body.access_token || '').trim();
+        const password = String(body.password || '');
+        if (!accessToken) {
+          return json({ error: 'Reset link is missing or invalid. Please request a new password reset email.' }, 400);
+        }
+        if (password.length < 6) {
+          return json({ error: 'Password must be at least 6 characters.' }, 400);
+        }
+        const res = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: env.SUPABASE_ANON_KEY,
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return json({ error: data.msg || data.message || data.error_description || 'Reset link expired or invalid. Please request a new password reset email.' }, res.status);
+        }
+        return json({ ok: true, message: 'Password updated! You can sign in with your new password now.' });
+      }
+
       if (req.method === 'POST' && pathname === '/api/auth/logout') {
+        const token = getCookie(req, 'sb_access_token') || (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+        if (token && env.SUPABASE_URL && env.SUPABASE_ANON_KEY) {
+          await fetch(`${env.SUPABASE_URL}/auth/v1/logout`, {
+            method: 'POST',
+            headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
+          }).catch(() => {});
+        }
         return json({ ok: true }, 200, { 'Set-Cookie': 'sb_access_token=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0' });
       }
 
@@ -489,7 +667,7 @@ export default {
           timetable_pdf: ttPdfRows[0] || null,
           timetable_section_id: timetableSectionId,
           cms_pages: cmsPages.map((p) => ({ ...p, can_edit: hasMinRank(user, 'faculty') || p.author_id === user.id })),
-          stack: { auth: 'supabase', allowed_email_domain: domain, demo_mode: false, db: 'tidb', storage: 'supabase-storage', cdn: 'supabase-cdn', cms: 'tidb-pages' },
+          stack: { auth: 'supabase', allowed_email_domain: domain, demo_mode: false, db: 'tidb', storage: b2Configured(env) ? 'backblaze-b2' : 'supabase-storage', cdn: b2Configured(env) ? 'cloudflare-edge' : 'supabase-cdn', cms: 'tidb-pages' },
         }, 200, { 'Cache-Control': 'no-store' });
       }
 
@@ -519,6 +697,46 @@ export default {
         return json({ ok: true });
       }
 
+      if (req.method === 'PATCH' && annDel) {
+        const rows = await tidbQuery(env, 'SELECT id, author_id, title, body, urgency, is_pinned FROM announcements WHERE id = ? LIMIT 1', [annDel[1]]);
+        if (rows.length === 0) return json({ error: 'Not found' }, 404);
+        if (!can(user, 'announcement.delete', { authorId: rows[0].author_id })) return json({ error: 'Forbidden' }, 403);
+        const body = await req.json().catch(() => ({}));
+        const title = cleanText(body.title ?? rows[0].title, 200);
+        const content = cleanText(body.body ?? rows[0].body, 5000);
+        const urgency = ['normal', 'important', 'urgent'].includes(body.urgency) ? body.urgency : rows[0].urgency;
+        const isPinned = body.is_pinned === undefined ? Boolean(rows[0].is_pinned) : Boolean(body.is_pinned);
+        if (!title || !content) return json({ error: 'Title and message are required.' }, 400);
+        await tidbQuery(env, 'UPDATE announcements SET title = ?, body = ?, urgency = ?, is_pinned = ? WHERE id = ?', [
+          title, content, urgency, isPinned ? 1 : 0, annDel[1],
+        ]);
+        await auditLog(env, user.email, 'announcement.edit', annDel[1], title);
+        return json({ ok: true });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/change-password') {
+        const token = getCookie(req, 'sb_access_token') || (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+        if (!token) return json({ error: 'Authentication required.' }, 401);
+        const body = await req.json().catch(() => ({}));
+        const password = String(body.password || '');
+        if (password.length < 6) return json({ error: 'New password must be at least 6 characters.' }, 400);
+        const res = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: env.SUPABASE_ANON_KEY,
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return json({ error: data.msg || data.message || data.error_description || 'Could not update password.' }, res.status);
+        }
+        await auditLog(env, user.email, 'auth.change_password', user.email);
+        return json({ ok: true, message: 'Password updated successfully.' });
+      }
+
       if (req.method === 'POST' && pathname === '/api/cms/pages') {
         if (!can(user, 'cms.edit')) return json({ error: 'Forbidden' }, 403);
         const body = await req.json().catch(() => ({}));
@@ -537,6 +755,23 @@ export default {
       if (req.method === 'DELETE' && cmsDel) {
         if (!can(user, 'cms.edit')) return json({ error: 'Forbidden' }, 403);
         await tidbQuery(env, 'DELETE FROM cms_pages WHERE id = ?', [cmsDel[1]]);
+        return json({ ok: true });
+      }
+
+      if (req.method === 'PATCH' && cmsDel) {
+        if (!can(user, 'cms.edit')) return json({ error: 'Forbidden' }, 403);
+        const rows = await tidbQuery(env, 'SELECT id, title, summary, body, status FROM cms_pages WHERE id = ? LIMIT 1', [cmsDel[1]]);
+        if (rows.length === 0) return json({ error: 'Not found' }, 404);
+        const body = await req.json().catch(() => ({}));
+        const title = cleanText(body.title ?? rows[0].title, 200);
+        const summary = cleanText(body.summary ?? rows[0].summary, 400);
+        const content = cleanText(body.body ?? rows[0].body, 20000);
+        const status = body.status === 'draft' ? 'draft' : body.status === 'published' ? 'published' : rows[0].status;
+        if (!title || !content) return json({ error: 'Title and content are required.' }, 400);
+        await tidbQuery(env, 'UPDATE cms_pages SET title = ?, summary = ?, body = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [
+          title, summary, content, status, cmsDel[1],
+        ]);
+        await auditLog(env, user.email, 'cms.edit', cmsDel[1], title);
         return json({ ok: true });
       }
 
@@ -848,9 +1083,26 @@ export default {
         if (!rule.types.includes(file.type)) {
           return json({ error: 'Unsupported file type. Upload a PDF, DOCX, PPTX, ZIP, PNG, JPEG, or WebP file.' }, 400);
         }
+        const ext = (file.name.toLowerCase().match(/\.[a-z0-9]+$/) || [''])[0];
+        const allowedExts = bucket === 'materials'
+          ? ['.pdf', '.pptx', '.docx', '.png', '.jpg', '.jpeg', '.webp']
+          : ['.pdf', '.docx', '.zip', '.png', '.jpg', '.jpeg', '.webp'];
+        if (!allowedExts.includes(ext)) {
+          return json({ error: 'File extension is not allowed.' }, 400);
+        }
 
         const safeName = file.name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'file';
         const objectPath = `${user.id}/${Date.now()}-${safeName}`;
+        const fileBuffer = await file.arrayBuffer();
+
+        if (b2Configured(env)) {
+          await b2UploadFile(env, `${bucket}/${objectPath}`, fileBuffer, file.type);
+          const urlPath = bucket === 'materials'
+            ? `/api/storage/file?bucket=materials&path=${encodeURIComponent(objectPath)}`
+            : `/api/storage/signed?bucket=${bucket}&path=${encodeURIComponent(objectPath)}`;
+          return json({ ok: true, bucket, provider: 'backblaze-b2', path: objectPath, url: urlPath }, 201);
+        }
+
         const uploadRes = await fetch(`${env.SUPABASE_URL}/storage/v1/object/${bucket}/${objectPath}`, {
           method: 'POST',
           headers: {
@@ -859,7 +1111,7 @@ export default {
             'Content-Type': file.type,
             'x-upsert': 'false',
           },
-          body: await file.arrayBuffer(),
+          body: fileBuffer,
         });
         const uploadData = await uploadRes.json().catch(() => ({}));
         if (!uploadRes.ok) {
@@ -868,7 +1120,24 @@ export default {
         const publicUrl = bucket === 'materials'
           ? `${env.SUPABASE_URL}/storage/v1/object/public/materials/${objectPath}`
           : `/api/storage/signed?bucket=${bucket}&path=${encodeURIComponent(objectPath)}`;
-        return json({ ok: true, bucket, path: objectPath, url: publicUrl }, 201);
+        return json({ ok: true, bucket, provider: 'supabase-storage', path: objectPath, url: publicUrl }, 201);
+      }
+
+      if (req.method === 'GET' && pathname === '/api/storage/file') {
+        const bucket = url.searchParams.get('bucket') || 'materials';
+        const objectPath = url.searchParams.get('path') || '';
+        if (bucket !== 'materials' || !objectPath) return json({ error: 'Invalid file request.' }, 400);
+        if (objectPath.includes('..') || objectPath.includes('\\') || !/^[a-zA-Z0-9-]+\/[a-zA-Z0-9._-]+$/.test(objectPath)) {
+          return json({ error: 'Invalid file path.' }, 400);
+        }
+        if (b2Configured(env)) {
+          const b2Res = await b2DownloadResponse(env, `materials/${objectPath}`, true);
+          if (b2Res.ok) return b2Res;
+          if (b2Res.status !== 404) {
+            return json({ error: 'Could not retrieve file from storage.' }, b2Res.status);
+          }
+        }
+        return Response.redirect(`${env.SUPABASE_URL}/storage/v1/object/public/materials/${objectPath}`, 302);
       }
 
       if (req.method === 'GET' && pathname === '/api/storage/signed') {
@@ -876,9 +1145,19 @@ export default {
         const bucket = url.searchParams.get('bucket') || 'submissions';
         const objectPath = url.searchParams.get('path') || '';
         if (bucket !== 'submissions' || !objectPath) return json({ error: 'Invalid file request.' }, 400);
+        if (objectPath.includes('..') || objectPath.includes('\\') || !/^[a-zA-Z0-9-]+\/[a-zA-Z0-9._-]+$/.test(objectPath)) {
+          return json({ error: 'Invalid file path.' }, 400);
+        }
         const ownerPrefix = objectPath.split('/')[0];
         if (ownerPrefix !== user.id && !hasMinRank(user, 'faculty')) {
           return json({ error: 'Forbidden' }, 403);
+        }
+        if (b2Configured(env)) {
+          const b2Res = await b2DownloadResponse(env, `submissions/${objectPath}`, false);
+          if (b2Res.ok) return b2Res;
+          if (b2Res.status !== 404) {
+            return json({ error: 'Could not retrieve submission file.' }, b2Res.status);
+          }
         }
         const signRes = await fetch(`${env.SUPABASE_URL}/storage/v1/object/sign/${bucket}/${objectPath}`, {
           method: 'POST',
@@ -919,6 +1198,15 @@ export default {
         if (rankOf(user) <= rankOf(targetRole)) {
           return json({ error: 'You can only pre-approve or promote roles strictly below your own rank.' }, 403);
         }
+        // Prevent lower-ranked users from demoting or modifying equal/higher-ranked users
+        const existingAllow = await tidbQuery(env, 'SELECT role FROM role_allowlist WHERE email = ? LIMIT 1', [email]);
+        if (existingAllow.length > 0 && rankOf(user) <= rankOf(existingAllow[0].role)) {
+          return json({ error: 'You cannot modify a position equal to or higher than your own rank.' }, 403);
+        }
+        const existing = await tidbQuery(env, 'SELECT id, role FROM users WHERE lower(email) = ? LIMIT 1', [email]);
+        if (existing.length > 0 && rankOf(user) <= rankOf(existing[0].role)) {
+          return json({ error: 'You cannot modify or demote a user equal to or higher than your own rank.' }, 403);
+        }
         await tidbQuery(
           env,
           `INSERT INTO role_allowlist (email, role, section_id, approved_by)
@@ -927,7 +1215,6 @@ export default {
           [email, targetRole, sectionId, user.email]
         );
         // Immediately elevate existing registered user if present
-        const existing = await tidbQuery(env, 'SELECT id FROM users WHERE lower(email) = ? LIMIT 1', [email]);
         if (existing.length > 0) {
           await tidbQuery(env, 'UPDATE users SET role = ?, section_id = COALESCE(?, section_id) WHERE id = ?', [
             targetRole,
@@ -948,6 +1235,7 @@ export default {
         if (rows.length === 0) return json({ error: 'Not found' }, 404);
         if (rankOf(user) <= rankOf(rows[0].role)) return json({ error: 'Forbidden' }, 403);
         await tidbQuery(env, 'DELETE FROM role_allowlist WHERE email = ?', [targetEmail]);
+        await tidbQuery(env, "UPDATE users SET role = 'student' WHERE lower(email) = ? AND role = ?", [targetEmail, rows[0].role]);
         await auditLog(env, user.email, 'allowlist.revoke', targetEmail, rows[0].role);
         return json({ ok: true });
       }
@@ -1042,6 +1330,10 @@ export default {
           if (email === user.email.toLowerCase()) { skipped += 1; continue; }
           const role = ROLE_RANKS[rawRole] ? rawRole : 'student';
           if (rankOf(user) <= rankOf(role)) { skipped += 1; continue; }
+          const existingAllow = await tidbQuery(env, 'SELECT role FROM role_allowlist WHERE email = ? LIMIT 1', [email]);
+          if (existingAllow.length > 0 && rankOf(user) <= rankOf(existingAllow[0].role)) { skipped += 1; continue; }
+          const existing = await tidbQuery(env, 'SELECT id, role FROM users WHERE lower(email) = ? LIMIT 1', [email]);
+          if (existing.length > 0 && rankOf(user) <= rankOf(existing[0].role)) { skipped += 1; continue; }
           const sectionId = rawSec ? (['sec-a', 'sec-b', 'sec-c'].includes(rawSec) ? rawSec : ['a', 'b', 'c'].includes(rawSec.toLowerCase()) ? `sec-${rawSec.toLowerCase()}` : null) : null;
           await tidbQuery(
             env,
@@ -1050,7 +1342,6 @@ export default {
              ON DUPLICATE KEY UPDATE role = VALUES(role), section_id = VALUES(section_id), approved_by = VALUES(approved_by)`,
             [email, role, sectionId, user.email]
           );
-          const existing = await tidbQuery(env, 'SELECT id FROM users WHERE lower(email) = ? LIMIT 1', [email]);
           if (existing.length > 0) {
             await tidbQuery(env, 'UPDATE users SET role = ?, section_id = COALESCE(?, section_id) WHERE id = ?', [role, sectionId, existing[0].id]);
             await tidbQuery(env, 'UPDATE role_allowlist SET claimed_at = CURRENT_TIMESTAMP WHERE email = ?', [email]);
@@ -1081,7 +1372,8 @@ export default {
 
       return json({ error: 'Not found' }, 404);
     } catch (err) {
-      return json({ error: err.message || 'Internal server error' }, 500);
+      console.error('Worker error:', err);
+      return json({ error: 'Internal server error' }, 500);
     }
   },
 };

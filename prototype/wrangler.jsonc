@@ -17,6 +17,6 @@
     "ALLOWED_EMAIL_DOMAIN": "vvitu.ac.in",
     "DEMO_MODE": "false",
     "DB_DRIVER": "tidb",
-    "SUPABASE_OAUTH_PROVIDERS": "google,github"
+    "B2_BUCKET_NAME": "classhub-files"
   }
 }
