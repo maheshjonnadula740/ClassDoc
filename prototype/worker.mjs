@@ -26,6 +26,28 @@ function encodeB2Path(filePath) {
   return filePath.split('/').map((seg) => encodeURIComponent(seg)).join('/');
 }
 
+function isInternalFileUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  return (
+    /^\/files\/(materials|submissions)\//.test(rawUrl) ||
+    /^\/api\/storage\/(file|signed)\?/.test(rawUrl) ||
+    /^https:\/\/[^/]+\.supabase\.co\/storage\/v1\/object\/public\/materials\//.test(rawUrl)
+  );
+}
+
+function extractInternalObject(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const f = rawUrl.match(/^\/files\/(materials|submissions)\/([a-zA-Z0-9-]+\/[a-zA-Z0-9._-]+)$/);
+  if (f) return { bucket: f[1], path: f[2] };
+  const sb = rawUrl.match(/^https:\/\/[^/]+\.supabase\.co\/storage\/v1\/object\/public\/(materials)\/([a-zA-Z0-9-]+\/[a-zA-Z0-9._-]+)$/);
+  if (sb) return { bucket: sb[1], path: sb[2] };
+  const af = rawUrl.match(/^\/api\/storage\/file\?bucket=(materials)&path=([^&]+)$/);
+  if (af) return { bucket: af[1], path: decodeURIComponent(af[2]) };
+  const asg = rawUrl.match(/^\/api\/storage\/signed\?bucket=(submissions)&path=([^&]+)$/);
+  if (asg) return { bucket: asg[1], path: decodeURIComponent(asg[2]) };
+  return null;
+}
+
 function cleanFileUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return rawUrl;
   const sbPublic = rawUrl.match(/^https:\/\/[^/]+\.supabase\.co\/storage\/v1\/object\/public\/(materials)\/(.+)$/);
@@ -283,8 +305,12 @@ function cleanText(raw, maxLen = 4000) {
 }
 
 function isSafeHttpUrl(raw) {
+  const s = String(raw || '').trim();
+  if (/^\/(files\/(materials|submissions)\/[a-zA-Z0-9-]+\/[a-zA-Z0-9._-]+|m\/[a-zA-Z0-9_-]+|tt\/[a-zA-Z0-9_-]+)$/.test(s)) {
+    return true;
+  }
   try {
-    const u = new URL(String(raw || ''));
+    const u = new URL(s);
     return u.protocol === 'http:' || u.protocol === 'https:';
   } catch {
     return false;
@@ -348,7 +374,7 @@ export default {
     const url = new URL(req.url);
     const { pathname } = url;
 
-    if (!pathname.startsWith('/api/') && !pathname.startsWith('/files/')) {
+    if (!pathname.startsWith('/api/') && !pathname.startsWith('/files/') && !pathname.startsWith('/m/') && !pathname.startsWith('/tt/')) {
       return withSecurityHeaders(await env.ASSETS.fetch(req));
     }
 
@@ -573,7 +599,8 @@ export default {
           const ts = await tidbQuery(env, 'SELECT section_id FROM material_targets WHERE material_id = ?', [m.id]);
           const sectionIds = ts.map((r) => r.section_id);
           if (hasMinRank(user, 'faculty') || sectionIds.some((id) => allowed.includes(id))) {
-            materials.push({ ...m, url: cleanFileUrl(m.url), section_ids: sectionIds, can_delete: can(user, 'material.manage', { subjectFacultyId: m.subject_faculty_id }) });
+            const shortUrl = isInternalFileUrl(m.url) ? `/m/${encodeURIComponent(m.id)}` : m.url;
+            materials.push({ ...m, url: shortUrl, section_ids: sectionIds, can_delete: can(user, 'material.manage', { subjectFacultyId: m.subject_faculty_id }) });
           }
         }
 
@@ -675,7 +702,9 @@ export default {
           materials,
           assignments,
           timetable,
-          timetable_pdf: ttPdfRows[0] ? { ...ttPdfRows[0], pdf_url: cleanFileUrl(ttPdfRows[0].pdf_url) } : null,
+          timetable_pdf: ttPdfRows[0]
+            ? { ...ttPdfRows[0], pdf_url: isInternalFileUrl(ttPdfRows[0].pdf_url) ? `/tt/${encodeURIComponent(ttPdfRows[0].section_id)}` : ttPdfRows[0].pdf_url }
+            : null,
           timetable_section_id: timetableSectionId,
           cms_pages: cmsPages.map((p) => ({ ...p, can_edit: hasMinRank(user, 'faculty') || p.author_id === user.id })),
           stack: { auth: 'supabase', allowed_email_domain: domain, demo_mode: false, db: 'tidb', storage: b2Configured(env) ? 'backblaze-b2' : 'supabase-storage', cdn: b2Configured(env) ? 'cloudflare-edge' : 'supabase-cdn', cms: 'tidb-pages' },
@@ -1128,6 +1157,37 @@ export default {
         }
         const publicUrl = `/files/${bucket}/${objectPath}`;
         return json({ ok: true, bucket, provider: 'supabase-storage', path: objectPath, url: publicUrl }, 201);
+      }
+
+      const shortMatMatch = req.method === 'GET' ? pathname.match(/^\/m\/([a-zA-Z0-9_-]+)$/) : null;
+      const shortTtMatch = req.method === 'GET' ? pathname.match(/^\/tt\/([a-zA-Z0-9_-]+)$/) : null;
+      if (shortMatMatch || shortTtMatch) {
+        let rawTargetUrl = null;
+        if (shortMatMatch) {
+          const matId = shortMatMatch[1];
+          const rows = await tidbQuery(env, 'SELECT id, url FROM materials WHERE id = ? LIMIT 1', [matId]);
+          if (!rows.length) return json({ error: 'Material not found.' }, 404);
+          if (!hasMinRank(user, 'faculty')) {
+            const ts = await tidbQuery(env, 'SELECT section_id FROM material_targets WHERE material_id = ?', [matId]);
+            const allowed = user.section_id ? [user.section_id] : [];
+            if (!ts.some((r) => allowed.includes(r.section_id))) return json({ error: 'Forbidden' }, 403);
+          }
+          rawTargetUrl = rows[0].url;
+        } else {
+          const secId = shortTtMatch[1];
+          if (!hasMinRank(user, 'faculty') && user.section_id !== secId) return json({ error: 'Forbidden' }, 403);
+          const rows = await tidbQuery(env, 'SELECT pdf_url FROM timetable_pdfs WHERE section_id = ? LIMIT 1', [secId]);
+          if (!rows.length) return json({ error: 'Timetable PDF not found.' }, 404);
+          rawTargetUrl = rows[0].pdf_url;
+        }
+        const obj = extractInternalObject(rawTargetUrl);
+        if (!obj) return Response.redirect(rawTargetUrl, 302);
+        if (b2Configured(env)) {
+          const b2Res = await b2DownloadResponse(env, `${obj.bucket}/${obj.path}`, true);
+          if (b2Res.ok) return b2Res;
+          if (b2Res.status !== 404) return json({ error: 'Could not retrieve file from storage.' }, b2Res.status);
+        }
+        return Response.redirect(`${env.SUPABASE_URL}/storage/v1/object/public/${obj.bucket}/${obj.path}`, 302);
       }
 
       const cleanFileMatch = req.method === 'GET' ? pathname.match(/^\/files\/(materials|submissions)\/([a-zA-Z0-9-]+\/[a-zA-Z0-9._-]+)$/) : null;
