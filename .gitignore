@@ -32,6 +32,10 @@ backups/
 prototype/*.sqlite*
 courses/.next/
 
+# Local tooling
+.gemini/
+.impeccable/
+
 # Logs & OS
 npm-debug.log*
 pnpm-debug.log*
