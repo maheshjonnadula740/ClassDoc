@@ -28,6 +28,14 @@ apps/mobile/web-build/
 supabase/.temp/
 backups/
 
+# Prototype local DB
+prototype/*.sqlite*
+courses/.next/
+
+# Local tooling
+.gemini/
+.impeccable/
+
 # Logs & OS
 npm-debug.log*
 pnpm-debug.log*
